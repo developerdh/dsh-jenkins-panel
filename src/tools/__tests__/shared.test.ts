@@ -161,3 +161,16 @@ describe('textContent / asJson', () => {
     expect(asJson([1, 'a', false, null])).toEqual([1, 'a', false, null])
   })
 })
+
+
+describe('recordTriggered agent origin', () => {
+  it('marks a child session as subagent via parentSession', async () => {
+    const recordTrigger = vi.fn(async (input: Record<string, unknown>) => ({ id: 'rec', ...input }))
+    const deps = { triggerRegistry: { recordTrigger } } as unknown as Parameters<typeof recordTriggered>[0]
+    const exec = fakeExec({ agent: { id: 'child', session: { header: { parentSession: 'parent' } } } as never })
+    await recordTriggered(deps, exec, {
+      connection: 'prod', jobName: 'deploy', displayName: 'deploy', params: {}, notify: false, analyze: false,
+    })
+    expect(recordTrigger).toHaveBeenCalledWith(expect.objectContaining({ agent: 'subagent' }))
+  })
+})

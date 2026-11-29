@@ -124,13 +124,15 @@ export async function recordTriggered(
       workspaceId = UNKNOWN_WORKSPACE_ID
     }
   }
-  const agent = exec.agent as { session?: { header?: { origin?: string } } } | undefined
+  const header = (exec.agent as { session?: { header?: { origin?: string; parentSession?: string } } } | undefined)
+    ?.session?.header
+  const isSubagent = header?.origin === 'subagent' || typeof header?.parentSession === 'string'
   return triggerRegistry.recordTrigger({
     ...input,
     sessionId,
     workspaceId,
     workspaceName,
-    agent: agent?.session?.header?.origin === 'subagent' ? 'subagent' : 'main',
+    agent: isSubagent ? 'subagent' : 'main',
   })
 }
 
