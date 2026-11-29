@@ -141,7 +141,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_trigger',
       description:
-        '触发Jenkins任务构建。内部顺序：解析名称 → 现拉参数 → 校验/合并 → 触发；成功后写入触发记录。**恒不等待**，立即返回。触发后请直接结束本轮：禁止 sleep、禁止轮询等待构建号/URL；插件会在构建开始（排队超过 30s）和完成时主动向当前会话回推通知（notify=false 可关闭）。subagent 做构建时应使用 notify=false + analyze=false，并调用 jenkins_build_wait。',
+        '触发Jenkins任务构建。内部顺序：解析名称 → 现拉参数 → 校验/合并 → 触发；成功后写入触发记录。**恒不等待**，立即返回。触发后请直接结束本轮：禁止 sleep、禁止轮询等待构建号/URL；插件会在构建开始（排队超过 30s）和完成时主动向当前会话回推通知（notify=false 可关闭）。subagent 做构建时应使用 mode=wait，并调用 jenkins_build_wait。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径（多候选时停下询问）', required: true },
@@ -331,7 +331,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_retry',
       description:
-        '重试Jenkins构建（复用上次构建参数，POST /rebuild；成功后写触发记录）。**恒不等待**，立即返回。禁止 sleep/轮询；subagent wait 模式用 notify=false + analyze=false，并调用 jenkins_build_wait。',
+        '重试Jenkins构建（复用上次构建参数，POST /rebuild；成功后写触发记录）。**恒不等待**，立即返回。禁止 sleep/轮询；subagent wait 模式用 mode=wait，并调用 jenkins_build_wait。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径', required: true },
