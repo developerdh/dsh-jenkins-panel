@@ -14,11 +14,12 @@
 - **右侧栏面板（client 半）**：接入 dsh 官方右侧栏，含总览（默认当前会话及其直接 subagent 的构建记录；可切换全部会话；状态过滤实时刷新）、任务（多连接切换 + 多层级折叠树 + 搜索）、构建详情（日志 tail/分段/自动跟随、产物下载、工作空间清理、取消 / 强制终止）。
 - **失败自动分析**：对话触发的构建失败（FAILURE）后，自动向触发会话回推一条分析任务书，由会话内 AI 只读排查日志并输出结构化失败总结（结论 / 关键报错 / 可能原因 / 修复建议）。可在配置中关闭。
 - **构建完成主动通知**：插件触发的构建成功后默认主动回推触发会话一条短通知（任务、应用、版本、耗时、链接），模型可直接结束 turn，无需 sleep/轮询；`notify=false` 可对单次触发关闭。失败默认仍走自动分析，避免重复唤醒。
-- **外部构建补录**：插件会扫描已经用过的 Job，把 Jenkins UI 直接触发的新构建以「外部」记录补入总览；不通知、不自动分析。
+- **外部构建补录**：插件会扫描已经用过的 Job，把 Jenkins UI 直接触发的新构建以「外部」记录补入总览；已有记录跳过，构建结束 90 秒后才补录，避免与 delegate/trigger 竞态。不通知、不自动分析。
 - **自动 build subagent**：`jenkins_build_delegate` 直接创建独立 subagent，子 agent 内完成 `trigger(mode=wait) → wait → 失败日志分析`，主 agent 只收摘要。
 - **构建等待**：`jenkins_build_wait` 事件驱动等待终态，不轮询、不消耗模型等待 token；优先按 `triggerId` 等待，也可按 `jobName + buildNumber` 等手动构建。
 - **触发元信息**：`jenkins_build_trigger` / `jenkins_build_retry` 立即返回 `triggerId`、`queueId`、`queueUrl`、`jobName`、`status` 和脱敏后的参数，模型不再为了拿构建链接而轮询。
 - **连接与凭据**：多 Jenkins 连接管理走 dsh 官方设置页分区；每连接 Token 存 dsh 凭据服务（credential-ref），明文不落配置。
+- **通知配置**：插件页可开关总通知、成功/失败/取消/开始，配置开始阈值与 debounce；离线通知按指数退避重试。
 - **插件页配置（dsh 0.2.0+）**：在 dsh 插件管理页可直接查看并配置本插件（`plugins.bundle.config` / `plugins.row.config` 槽位）——连接管理、默认连接、失败自动分析开关，与设置页卡片同源同款；配置持久化到 profile patch（经宿主 ConfigEditor 校验/持久化）。
 
 ## 安装
@@ -116,6 +117,24 @@ POST 遇 403 时会自动尝试 Jenkins CSRF crumb 并以同一 session cookie �
 - `mode=wait` 自动关闭完成通知与失败自动分析，避免重复唤醒；
 - 默认最多等 30 分钟，超时返回 `timeout`，可再次 wait。
 
+## 多实例限制
+
+同一个 profile 不建议同时运行多个 DSH Web/桌面实例：
+
+```text
+多个实例共享 ~/.dsh/dsh-jenkins-panel/registry.json
+每个实例都会写整份快照
+后写者可能覆盖前写者
+```
+
+典型症状：
+
+- 刚触发的 subagent 构建记录突然变成 `source=external`；
+- 面板当前会话看不到刚触发的 #build；
+- 另一个实例启动后旧记录消失。
+
+测试或日常使用请只保留一个 writer 实例；如果必须多开，需要后续加 registry 文件锁/单写者模式。
+
 ## 本地开发
 
 ```sh
@@ -132,6 +151,7 @@ pnpm typecheck  # tsc 双 tsconfig
 
 - [开发计划](./docs/development-plan.md)
 - 已知缺口：从未被插件使用过的 Job，其 Jenkins UI 构建不会自动补录。
+- 已知缺口：同一 profile 多实例共享 registry 时没有单写者锁，可能互相覆盖。
 - 通知投递重试只重发消息，绝不重跑构建。
 
 ## 商标与归属
