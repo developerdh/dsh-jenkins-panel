@@ -86,6 +86,9 @@ export interface TriggerRecord {
   /** 排队项 stuck/blocked 快照 */
   queueStuck?: boolean
   queueBlocked?: boolean
+  /** 排队位置（1-based；按队列顺序）与队列总数 */
+  queuePosition?: number
+  queueTotal?: number
   /** 终态快照（通知内容用；轮询时写入） */
   durationMs?: number
   buildUrl?: string
@@ -521,6 +524,24 @@ export class TriggerRegistry {
             record.queueBlocked = queueItem.blocked
             this.dirty = true
           }
+        }
+        // 位置需要队列顺序；仅 queued 时查一次，避免 running 记录额外请求。
+        try {
+          const queue = await client.listQueue()
+          const position = queue.findIndex((item) => item.id === record.queueId)
+          if (position >= 0) {
+            const nextPosition = position + 1
+            if (record.queuePosition !== nextPosition) {
+              record.queuePosition = nextPosition
+              this.dirty = true
+            }
+            if (record.queueTotal !== queue.length) {
+              record.queueTotal = queue.length
+              this.dirty = true
+            }
+          }
+        } catch {
+          // queue.list 不可用不阻断排队项解析
         }
       }
       // 兜底：队列项已清理/无 queueId（如 retry 未拿到 queueId）→ 用任务最新一次构建裁决。

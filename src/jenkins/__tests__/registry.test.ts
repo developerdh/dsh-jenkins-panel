@@ -433,6 +433,10 @@ describe('排队原因快照', () => {
         buildable: true,
         timestamp: 1,
       })),
+      listQueue: vi.fn(async () => [
+        { id: 9, task: { name: 'other', url: 'u' }, stuck: false, blocked: false, buildable: true, timestamp: 1 },
+        { id: 7, task: { name: 'deploy', url: 'u' }, stuck: false, blocked: false, buildable: true, timestamp: 1 },
+      ]),
     })
     const registry = await createTriggerRegistry(makeOptions({ getClient: async () => client }))
     await registry.recordTrigger(recordInput({ queueId: 7 }))
@@ -441,6 +445,8 @@ describe('排队原因快照', () => {
       queueWhy: 'Waiting for next available executor',
       queueStuck: true,
       queueBlocked: false,
+      queuePosition: 2,
+      queueTotal: 2,
     })
   })
 })

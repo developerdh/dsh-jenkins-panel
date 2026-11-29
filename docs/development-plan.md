@@ -53,9 +53,9 @@ lint / typecheck / test / build 通过
 
 ### 1. 排队位置通知
 
-- 当前 trigger 返回 `queueUrl`，面板已显示 queued 的 `why/stuck/blocked`；
-- 位置仍需额外 `queue.list` 排序，暂未加入通知；
-- 默认不频繁唤醒模型。
+- 面板已显示 queued 的 `why/stuck/blocked` 和「第 N/M 位」；
+- 位置通过 `queue.list` 计算；
+- 排队通知消息本身暂未带位置，避免额外唤醒。
 
 ### 2. 多构建批量策略
 

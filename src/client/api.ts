@@ -356,6 +356,8 @@ export interface TriggerRecord {
   queueWhy?: string
   queueStuck?: boolean
   queueBlocked?: boolean
+  queuePosition?: number
+  queueTotal?: number
   source: 'conversation'
 }
 
