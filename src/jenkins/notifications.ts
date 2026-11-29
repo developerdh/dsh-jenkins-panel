@@ -131,6 +131,7 @@ export function createBuildNotifications(options: BuildNotificationsOptions): Bu
   let retrying = false
   const MAX_ATTEMPTS = 5
   const RETRY_INTERVAL_MS = 30_000
+  const MAX_RETRY_DELAY_MS = 5 * 60_000
 
   const markAll = async (
     records: readonly TriggerRecord[],
@@ -210,6 +211,10 @@ export function createBuildNotifications(options: BuildNotificationsOptions): Bu
       for (const record of options.registry.all) {
         if (record.notify !== true || record.notification !== 'pending' || queued.has(record.id)) continue
         if (!terminal(record) || !kindEnabled(record)) continue
+        // attempts=1 → 30s；2 → 60s；3 → 120s；4 → 240s；上限 5min。
+        const attempts = Math.max(1, record.notificationAttempts ?? 1)
+        const delay = Math.min(MAX_RETRY_DELAY_MS, RETRY_INTERVAL_MS * 2 ** (attempts - 1))
+        if (record.notifiedAt !== undefined && Date.now() - record.notifiedAt < delay) continue
         const group = bySession.get(record.sessionId) ?? []
         group.push(record)
         bySession.set(record.sessionId, group)

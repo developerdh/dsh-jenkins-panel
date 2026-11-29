@@ -75,7 +75,7 @@ lint / typecheck / test / build 通过
 - **失败摘要不落通知**：只给 `failureStage`，日志由模型调用 `jenkins_build_log`；
 - **插件 host 日志无模型工具**：模型可读 Jenkins 构建日志，但读不到插件内部 host 日志；
 - **成功/失败构建 wait E2E 已完成**（#5638 SUCCESS / #5607 FAILURE，failureStage=docker_login）；
-- **通知重试为固定 30s/5 次**，尚未做指数退避。
+- 通知重试使用 30s 起的指数退避（上限 5min，最多 5 次）。
 
 ## 里程碑
 
