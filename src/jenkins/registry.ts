@@ -61,7 +61,7 @@ export interface TriggerRecord {
   workspaceId?: string
   /** 工作区名快照（触发时；展示时优先实时名，作为兜底） */
   workspaceName?: string
-  source: 'conversation'
+  source: 'conversation' | 'external'
   /** Jenkins 原始 result（最近一次状态刷新所见；UNSTABLE 区分与失败自动分析的触发依据） */
   rawResult?: BuildResult
   /** 失败自动分析推送状态（failure-analysis.ts 维护；undefined = 旧记录，视为 not_analyzed） */
@@ -111,6 +111,8 @@ export interface TriggerInput {
   notify?: boolean
   /** 是否允许失败自动分析；false 时不推送 analysis 任务书 */
   analyze?: boolean
+  /** 默认 conversation；外部扫描补录用 external */
+  source?: 'conversation' | 'external'
 }
 
 /** 无法解析工作区时的固定 sentinel（不参与「当前工作区」过滤，展示为「未知工作区」） */
@@ -303,7 +305,7 @@ export class TriggerRegistry {
       workspaceName: input.workspaceName,
       ...(input.notify === undefined ? {} : { notify: input.notify }),
       ...(input.analyze === undefined ? {} : { analyze: input.analyze }),
-      source: 'conversation',
+      source: input.source ?? 'conversation',
       analysis: 'not_analyzed',
     }
     this.records.push(record)

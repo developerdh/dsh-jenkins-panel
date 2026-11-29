@@ -50,6 +50,11 @@ const STATUS_TEXT: Record<TriggerStatus, string> = {
 
 const CHIP_ORDER: TriggerStatus[] = ['queued', 'running', 'ok', 'fail', 'aborted']
 
+/** 是否 Jenkins UI 直接触发、由后台补录的外部构建。 */
+export function isExternalRecord(record: Pick<TriggerRecord, 'source'>): boolean {
+  return record.source === 'external'
+}
+
 /** 记录是否来自 subagent 的另一个会话（用于面板标识）。 */
 export function isSubagentRecord(record: Pick<TriggerRecord, 'sessionId'>, activeSessionId?: string): boolean {
   return activeSessionId !== undefined && record.sessionId !== activeSessionId
@@ -473,7 +478,9 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
               <span className="jenkins_rowMain">
                 <span className="jenkins_overviewTop">
                   <span className="jenkins_tnodeDisplay">{overviewRecordLabel(r)}</span>
-                  {isSubagentRecord(r, sessionId) && (
+                  {isExternalRecord(r) ? (
+                    <span className="jenkins_subagentBadge" title="Jenkins UI 直接触发的外部构建">外部</span>
+                  ) : isSubagentRecord(r, sessionId) && (
                     <span className="jenkins_subagentBadge" title={`subagent session: ${r.sessionId}`}>子任务</span>
                   )}
                   <span className="jenkins_overviewBuild">

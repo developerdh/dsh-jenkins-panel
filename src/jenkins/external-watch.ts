@@ -1,0 +1,132 @@
+/**
+ * 外部构建补录：Jenkins UI 直接触发的构建没有触发工具记录，也没有 session。
+ * 只扫描插件已经用过的 Job（registry 中出现的 job），把比已知最大 buildNumber 更新的构建
+ * 以 source='external'、session='external' 补入总览；不发送通知、不做失败自动分析。
+ */
+import type { JenkinsClient } from './client.js'
+import type { BuildInfo } from './types.js'
+import type { TriggerRecord, TriggerRegistry, TriggerStatus } from './registry.js'
+import { UNKNOWN_WORKSPACE_ID } from './registry.js'
+
+export const EXTERNAL_SESSION_ID = 'dsh-jenkins-panel:external'
+const MAX_IMPORTS_PER_JOB = 20
+
+export interface ExternalWatchOptions {
+  registry: TriggerRegistry
+  getClient: (connection?: string) => Promise<JenkinsClient>
+  intervalMs: number
+  logger?: (message: string) => void
+}
+
+export interface ExternalWatch {
+  start(): void
+  stop(): void
+  /** 立即扫描一次；返回补录条数（测试/手动刷新用） */
+  scan(): Promise<number>
+}
+
+function statusOf(info: BuildInfo): TriggerStatus {
+  if (info.building === true) return 'running'
+  if (info.result === 'FAILURE') return 'fail'
+  if (info.result === 'ABORTED' || info.result === 'NOT_BUILT') return 'aborted'
+  if (info.result === 'SUCCESS' || info.result === 'UNSTABLE') return 'ok'
+  return 'running'
+}
+
+interface JobGroup {
+  connection: string
+  jobName: string
+  displayName: string
+  workspaceId?: string
+  workspaceName?: string
+  maxBuild: number
+}
+
+/** 从已有记录聚合出插件用过的 Job 与已知最大构建号。 */
+function groupsOf(records: readonly TriggerRecord[]): JobGroup[] {
+  const groups = new Map<string, JobGroup>()
+  for (const record of records) {
+    const key = `${record.connection}\u0000${record.jobName}`
+    const group = groups.get(key) ?? {
+      connection: record.connection,
+      jobName: record.jobName,
+      displayName: record.displayName,
+      workspaceId: record.workspaceId,
+      workspaceName: record.workspaceName,
+      maxBuild: 0,
+    }
+    if (record.buildNumber !== undefined && record.buildNumber > group.maxBuild) group.maxBuild = record.buildNumber
+    if (group.workspaceId === undefined && record.workspaceId !== undefined && record.workspaceId !== UNKNOWN_WORKSPACE_ID) {
+      group.workspaceId = record.workspaceId
+      group.workspaceName = record.workspaceName
+    }
+    groups.set(key, group)
+  }
+  return [...groups.values()]
+}
+
+export function createExternalWatch(options: ExternalWatchOptions): ExternalWatch {
+  const logger = options.logger ?? ((message: string) => console.log(message))
+  let timer: ReturnType<typeof setInterval> | undefined
+  let running = false
+
+  const scan = async (): Promise<number> => {
+    if (running) return 0
+    running = true
+    let imported = 0
+    try {
+      for (const group of groupsOf(options.registry.all)) {
+        try {
+          const client = await options.getClient(group.connection)
+          const builds = await client.getAllBuildsForJob(group.jobName, 50)
+          const candidates = builds
+            .filter((build) => build.number > group.maxBuild)
+            .sort((a, b) => a.number - b.number)
+            .slice(-MAX_IMPORTS_PER_JOB)
+          for (const build of candidates) {
+            const status = statusOf(build)
+            const record = await options.registry.recordTrigger({
+              connection: group.connection,
+              jobName: group.jobName,
+              displayName: group.displayName,
+              buildNumber: build.number,
+              params: {},
+              sessionId: EXTERNAL_SESSION_ID,
+              workspaceId: group.workspaceId,
+              workspaceName: group.workspaceName,
+              notify: false,
+              analyze: false,
+              source: 'external',
+            })
+            record.status = status
+            record.rawResult = build.result
+            record.statusUpdatedAt = Date.now()
+            if (build.timestamp !== undefined) record.triggeredAt = build.timestamp
+            if (build.duration !== undefined) record.durationMs = build.duration
+            if (build.url !== undefined) record.buildUrl = build.url
+            await options.registry.save()
+            imported += 1
+          }
+        } catch (err) {
+          logger(`[dsh-jenkins-panel] 外部构建扫描失败（${group.jobName}）：${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+    } finally {
+      running = false
+    }
+    return imported
+  }
+
+  return {
+    start(): void {
+      if (timer !== undefined) return
+      timer = setInterval(() => { void scan() }, Math.max(10_000, options.intervalMs))
+      timer.unref?.()
+    },
+    stop(): void {
+      if (timer !== undefined) clearInterval(timer)
+      timer = undefined
+    },
+    scan,
+  }
+}

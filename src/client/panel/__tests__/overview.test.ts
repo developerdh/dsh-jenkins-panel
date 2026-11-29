@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { buildListQuery, formatRecordTime, isSubagentRecord, matchesFilter, overviewBranch, overviewJobPathVisible, overviewRecordLabel, overviewVersion, statusDotClass, workspaceFilterNotice } from '../overview-view.js'
+import { buildListQuery, formatRecordTime, isExternalRecord, isSubagentRecord, matchesFilter, overviewBranch, overviewJobPathVisible, overviewRecordLabel, overviewVersion, statusDotClass, workspaceFilterNotice } from '../overview-view.js'
 import type { TriggerStatus } from '../../api.js'
 
 describe('matchesFilter（状态过滤多选）', () => {
@@ -138,5 +138,13 @@ describe('isSubagentRecord（面板子任务标识）', () => {
     expect(isSubagentRecord({ sessionId: 'child' }, 'parent')).toBe(true)
     expect(isSubagentRecord({ sessionId: 'parent' }, 'parent')).toBe(false)
     expect(isSubagentRecord({ sessionId: 'child' }, undefined)).toBe(false)
+  })
+})
+
+
+describe('isExternalRecord（外部构建标识）', () => {
+  it('marks only source=external records', () => {
+    expect(isExternalRecord({ source: 'external' })).toBe(true)
+    expect(isExternalRecord({ source: 'conversation' })).toBe(false)
   })
 })

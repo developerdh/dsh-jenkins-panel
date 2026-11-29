@@ -358,7 +358,7 @@ export interface TriggerRecord {
   queueBlocked?: boolean
   queuePosition?: number
   queueTotal?: number
-  source: 'conversation'
+  source: 'conversation' | 'external'
 }
 
 /** 全会话状态分布（不受状态过滤影响；驱动总览 chips 计数） */

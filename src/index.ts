@@ -30,6 +30,7 @@ import {
 import { clientFor, createConnectionRegistry, listConnections, type JenkinsConnectionMeta } from './jenkins/connection.js'
 import { createFailureAnalysis, type AnalysisAgentLike } from './jenkins/failure-analysis.js'
 import { createBuildNotifications } from './jenkins/notifications.js'
+import { createExternalWatch } from './jenkins/external-watch.js'
 import { migrateLegacyDataDir } from './jenkins/legacy-migration.js'
 import { createTriggerRegistry, registryFile, type TriggerRecord } from './jenkins/registry.js'
 import { resolveWorkspaceIdOfSession, type WorkspaceRegistryLike } from './jenkins/workspace-resolve.js'
@@ -67,6 +68,10 @@ export interface ConfigShape {
     maxPerSession: number
     ttlDays: number
     pollIntervalMs: number
+    /** 是否扫描插件用过的 Job，补录 Jenkins UI 直接触发的构建 */
+    trackExternal: boolean
+    /** 外部构建扫描间隔 */
+    externalScanIntervalMs: number
   }
   analysis: {
     /** 失败自动分析总开关（默认开；同时控制注册表轮询常驻 watchAlways） */
@@ -115,6 +120,8 @@ export const Config: Schema<ConfigShape> = Schema.object({
     maxPerSession: Schema.number().default(200), // 每会话最多保留的触发记录条数
     ttlDays: Schema.number().default(30), // 记录保留天数（超期清理）
     pollIntervalMs: Schema.number().default(15_000), // 在途记录（排队/构建中）状态轮询间隔
+    trackExternal: Schema.boolean().default(true), // 补录 Jenkins UI 触发的外部构建
+    externalScanIntervalMs: Schema.number().default(60_000),
   }),
   // 构建失败自动分析（host 半：回推触发会话，见 jenkins/failure-analysis.ts）
   analysis: Schema.object({
@@ -293,11 +300,22 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
     registry: triggerRegistry,
     getAgent,
   })
+  // 外部构建补录：只扫描插件用过的 Job，不通知、不自动分析。
+  const externalWatch = config.registry.trackExternal
+    ? createExternalWatch({
+        registry: triggerRegistry,
+        getClient,
+        intervalMs: config.registry.externalScanIntervalMs,
+      })
+    : undefined
   // ⑦ 轮询（在途记录状态流转）+ 每日 sweep；卸载时释放定时器
   ctx.effect(() => {
     triggerRegistry.start()
     notifierRef.current?.start()
+    externalWatch?.start()
+    void externalWatch?.scan()
     return () => {
+      externalWatch?.stop()
       notifierRef.current?.dispose()
       triggerRegistry.dispose()
     }
