@@ -1328,6 +1328,17 @@ body[data-ds-dark-theme] {
 }
 
 /* 对齐飞书任务 .ft-title：12.5px / 500 / 17px，标题占满剩余宽度。 */
+.jenkins_numberInput {
+  width: 90px;
+  margin-right: 4px;
+  padding: 4px 7px;
+  border: 1px solid var(--dsh-border);
+  border-radius: var(--dsh-radius-s, 6px);
+  background: var(--dsh-bg-field);
+  color: var(--dsh-text);
+  font-size: 11px;
+}
+
 .jenkins_subagentBadge {
   flex: none;
   padding: 0 5px;

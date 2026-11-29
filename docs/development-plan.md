@@ -65,7 +65,7 @@ lint / typecheck / test / build 通过
 ### 3. 通知配置 UI（大部分完成）
 
 - 插件页已暴露总开关、成功、失败、取消、开始；
-- 开始阈值/debounce 仍只能改配置 YAML；
+- 开始阈值/debounce 已提供数值输入与保存；
 - 与 `analysis.enabled` 同源。
 
 ## 其他已知缺口

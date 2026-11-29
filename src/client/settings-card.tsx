@@ -422,6 +422,26 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
     }
   }
 
+  /** 通知时间参数（开始阈值 / debounce）：输入本地编辑，保存时归一化并持久化。 */
+  const saveNotificationTiming = async () => {
+    const next = {
+      ...notificationSettings,
+      startedThresholdMs: Math.max(0, Math.floor(Number(notificationSettings.startedThresholdMs) || 0)),
+      debounceMs: Math.max(0, Math.floor(Number(notificationSettings.debounceMs) || 0)),
+    }
+    setBusy(true)
+    setOpMessage(null)
+    try {
+      await persistSettings({ defaultConnection: defaultConn, connections: conns }, analysisEnabled, next)
+      setNotificationSettings(next)
+      setOpMessage('通知时间参数已保存')
+    } catch (err) {
+      setOpMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const openForm = (name: string | null) => {
     setEditing(name)
     setFormOpen(true)
@@ -713,12 +733,45 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
             </span>
           </div>
           <div className="jenkins_connCardKv">
-            <span className="jenkins_kvKey">说明</span>
+            <span className="jenkins_kvKey">开始阈值</span>
             <span className="jenkins_connCardV">
-              失败通知默认关闭，避免与失败自动分析双重唤醒；开始阈值/debounce 仍可通过配置 YAML 调整。会话离线时保留 pending 并指数退避重试。
+              <input
+                className="jenkins_numberInput"
+                type="number"
+                min={0}
+                step={1000}
+                value={notificationSettings.startedThresholdMs}
+                onChange={(e) => setNotificationSettings({ ...notificationSettings, startedThresholdMs: Number(e.target.value) })}
+                disabled={busy || !writable}
+              /> ms
             </span>
           </div>
-          {!writable && <span className="jenkins_opMessage">当前环境不可写配置</span>}
+          <div className="jenkins_connCardKv">
+            <span className="jenkins_kvKey">合并窗口</span>
+            <span className="jenkins_connCardV">
+              <input
+                className="jenkins_numberInput"
+                type="number"
+                min={0}
+                step={500}
+                value={notificationSettings.debounceMs}
+                onChange={(e) => setNotificationSettings({ ...notificationSettings, debounceMs: Number(e.target.value) })}
+                disabled={busy || !writable}
+              /> ms
+            </span>
+          </div>
+          <div className="jenkins_connCardKv">
+            <span className="jenkins_kvKey">说明</span>
+            <span className="jenkins_connCardV">
+              失败通知默认关闭，避免与失败自动分析双重唤醒；会话离线时保留 pending 并指数退避重试。
+            </span>
+          </div>
+          <div className="jenkins_ops">
+            <button type="button" className="jenkins_pillBtn" onClick={() => void saveNotificationTiming()} disabled={busy || !writable}>
+              保存时间参数
+            </button>
+            {!writable && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>当前环境不可写配置</span>}
+          </div>
         </div>
       )}
 
