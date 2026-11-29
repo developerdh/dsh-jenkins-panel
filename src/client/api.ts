@@ -348,6 +348,8 @@ export interface TriggerRecord {
   triggeredAt: number
   statusUpdatedAt: number
   sessionId: string
+  /** subagent 的直接父会话 */
+  parentSessionId?: string
   /** 所属工作区稳定 id（host 触发时解析；sentinel = 未知工作区） */
   workspaceId?: string
   /** 工作区显示名（host 已按「实时名优先 → 快照兜底 → 未知」解析好） */
@@ -398,6 +400,8 @@ export interface TriggeredListQuery {
   refresh?: boolean
   /** 工作区过滤：'current'（默认，当前会话工作区）| 'all'（全部） */
   workspace?: 'current' | 'all'
+  /** 当前会话范围：'session' 只显示当前会话+直接 subagent；'all' 显示全部 */
+  scope?: 'session' | 'all'
   /** 按连接过滤 */
   connection?: string
   /** 按状态过滤（数据区；counts 不受影响） */

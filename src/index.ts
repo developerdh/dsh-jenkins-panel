@@ -330,7 +330,13 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
     notifyDefault: config.notifications.enabled,
     startBuildSubagent: async (input, parent, signal) => {
       if (subagentsService === undefined) throw new Error('DSH subagent 服务未接线；请使用 jenkins_build_trigger + jenkins_build_wait')
+      const parameters = input.parameters ?? {}
+      const app = typeof parameters.app_name === 'string' ? parameters.app_name : ''
+      const branch = typeof parameters.GITEE_BRANCH === 'string'
+        ? parameters.GITEE_BRANCH
+        : typeof parameters.BRANCH === 'string' ? parameters.BRANCH : ''
       const params = input.parameters === undefined ? '（无）' : JSON.stringify(input.parameters)
+      const label = `Jenkins: ${app !== '' ? app : input.jobName}${branch !== '' ? ` @ ${branch}` : ''}`
       const prompt = [
         '你是 Jenkins 构建 subagent。严格执行一次构建，不要创建更多 subagent，不要修改仓库。',
         `连接：${input.connection ?? '默认连接'}`,
@@ -345,7 +351,7 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
       ].join('\n')
       return subagentsService.startActivation({
         provider: 'spawn',
-        label: `Jenkins build: ${input.jobName}`.slice(0, 120),
+        label: label.slice(0, 120),
         ...(input.name === undefined ? {} : { name: input.name }),
         prompt: [{ type: 'text', text: prompt }],
         parent: parent as never,

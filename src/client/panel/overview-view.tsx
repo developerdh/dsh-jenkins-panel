@@ -50,6 +50,21 @@ const STATUS_TEXT: Record<TriggerStatus, string> = {
 
 const CHIP_ORDER: TriggerStatus[] = ['queued', 'running', 'ok', 'fail', 'aborted']
 
+/** 短会话 id（面板来源标识）。 */
+export function shortSessionId(id?: string): string {
+  if (id === undefined || id === '') return '—'
+  return id.length <= 8 ? id : id.slice(0, 8)
+}
+
+/** 记录来源：外部构建 / subagent 的父会话 / 当前主会话。 */
+export function sessionSourceLabel(record: Pick<TriggerRecord, 'source' | 'agent' | 'sessionId' | 'parentSessionId'>): string {
+  if (record.source === 'external') return '外部构建'
+  if (record.agent === 'subagent') {
+    return record.parentSessionId === undefined ? '子任务' : `父会话 ${shortSessionId(record.parentSessionId)}`
+  }
+  return `会话 ${shortSessionId(record.sessionId)}`
+}
+
 /** 是否 Jenkins UI 直接触发、由后台补录的外部构建。 */
 export function isExternalRecord(record: Pick<TriggerRecord, 'source'>): boolean {
   return record.source === 'external'
@@ -297,8 +312,8 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const forceRefreshRef = useRef(false)
-  // V7：工作区过滤（默认「当前工作区」）+ 连接下拉过滤
-  const [workspace, setWorkspace] = useState<'current' | 'all'>('current')
+  // 默认只看当前会话（含直接 subagent）；可切换全部会话。
+  const [scope, setScope] = useState<'session' | 'all'>('session')
   const [connection, setConnection] = useState('')
   const [connections, setConnections] = useState<ConnectionInfo[]>([])
 
@@ -318,19 +333,19 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
     }
   }, [])
 
-  // 加载查询：workspace='current' 需 sessionId 供 host 解析当前工作区；connection='' 不按连接过滤
+  // 加载查询：session 范围带 sessionId，由 host 同时包含直接 subagent；all 不带会话/工作区过滤。
   const buildQuery = (forceRefresh = false) =>
     fetchTriggeredList({
-      sessionId: workspace === 'current' ? sessionId : undefined,
-      workspace,
+      ...(scope === 'session' && sessionId !== undefined ? { sessionId, scope } : { scope }),
+      workspace: scope === 'session' ? 'current' : 'all',
       connection: connection || undefined,
       ...(forceRefresh ? { refresh: true } : {}),
       ...buildListQuery(filter, limit),
     })
 
-  // 主加载：filter/limit/workspace/connection/refreshToken/reloadTick 变化时重拉当前页
+  // 主加载：filter/limit/scope/connection/refreshToken/reloadTick 变化时重拉当前页
   useEffect(() => {
-    if (workspace === 'current' && !sessionId) return
+    if (scope === 'session' && !sessionId) return
     let cancelled = false
     const forceRefresh = forceRefreshRef.current
     forceRefreshRef.current = false
@@ -348,12 +363,12 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
     return () => {
       cancelled = true
     }
-  }, [sessionId, filter, limit, workspace, connection, refreshToken, reloadTick])
+  }, [sessionId, scope, filter, limit, connection, refreshToken, reloadTick])
 
   // visible 门控轮询：面板打开期间按 pollInterval 重拉（host 注册表状态在后台更新）
   useEffect(() => {
     if (!visible) return
-    if (workspace === 'current' && !sessionId) return
+    if (scope === 'session' && !sessionId) return
     const timer = setInterval(() => {
       buildQuery()
         .then((res) => setResult(res))
@@ -362,7 +377,7 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
         })
     }, OVERVIEW_POLL_INTERVAL_MS)
     return () => clearInterval(timer)
-  }, [visible, sessionId, workspace, connection, filter, limit])
+  }, [visible, sessionId, scope, connection, filter, limit])
 
   const toggleFilter = (status: TriggerStatus) => {
     setFilter((prev) => {
@@ -394,7 +409,7 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
 
   const records = result?.records ?? []
   // P0-b：host 如实标注"当前工作区未解析"时，显式提示，避免 chip 与列表内容不符却不吭声
-  const wsNotice = workspaceFilterNotice(workspace, result?.workspaceResolved)
+  const wsNotice = workspaceFilterNotice(scope === 'session' ? 'all' : 'current', result?.workspaceResolved)
 
   return (
     <div className="jenkins_overview" data-dsh-jenkins-panel-overview="">
@@ -404,11 +419,11 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
         <span className="jenkins_overviewToolbarRight">
           <button
             type="button"
-            className={workspace === 'current' ? 'jenkins_chip jenkins_chipOn' : 'jenkins_chip'}
-            title="默认只显示当前会话所在工作区触发的任务；点击切换为全部"
-            onClick={() => setWorkspace(workspace === 'current' ? 'all' : 'current')}
+            className={scope === 'session' ? 'jenkins_chip jenkins_chipOn' : 'jenkins_chip'}
+            title="默认只显示当前 DSH 会话及其直接 subagent 触发的构建；点击切换为全部"
+            onClick={() => setScope(scope === 'session' ? 'all' : 'session')}
           >
-            当前工作区
+            {scope === 'session' ? '当前会话' : '全部会话'}
           </button>
           <button type="button" className="jenkins_pillBtn" onClick={reload} disabled={refreshing}>
             {refreshing ? '刷新中…' : '刷新'}
@@ -497,6 +512,12 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
                     {r.connection}
                   </span>
                   <VersionChip record={r} />
+                  <span
+                    className="jenkins_sessionTag"
+                    title={`sessionId: ${r.sessionId}${r.parentSessionId ? `\nparentSessionId: ${r.parentSessionId}` : ''}`}
+                  >
+                    {sessionSourceLabel(r)}
+                  </span>
                   {r.workspaceName && (
                     <span className="jenkins_wsTag" title={r.workspaceName}>{r.workspaceName}</span>
                   )}

@@ -178,6 +178,14 @@ describe('triggered.*（总览，跨连接混合）', () => {
     expect(del.payload).toEqual({ ok: true, value: { deleted: 1 } })
   })
 
+  it('scope=session 传递 sessionId + includeSubagents，默认展示当前会话及直接 subagent', async () => {
+    const { route, triggerRegistry } = createBed({ resolveWorkspaceId: async () => 'ws-1' })
+    await invoke(route, 'POST', '/jenkins/api/triggered.list', { sessionId: 's-main', scope: 'session' })
+    expect(triggerRegistry.list).toHaveBeenCalledWith(expect.objectContaining({
+      workspaceId: 'ws-1', sessionId: 's-main', includeSubagents: true,
+    }))
+  })
+
   it('P0-b：current 解析不到工作区时如实标注 workspaceResolved=false（不再静默放宽成「全部」）', async () => {
     // 用户报障：重启后面板 chip 显示「当前工作区」，却列出全部工作区的记录
     const { route, triggerRegistry } = createBed({ resolveWorkspaceId: async () => undefined })

@@ -130,6 +130,7 @@ export async function recordTriggered(
   return triggerRegistry.recordTrigger({
     ...input,
     sessionId,
+    ...(typeof header?.parentSession === 'string' ? { parentSessionId: header.parentSession } : {}),
     workspaceId,
     workspaceName,
     agent: isSubagent ? 'subagent' : 'main',

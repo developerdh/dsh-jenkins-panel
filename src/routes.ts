@@ -111,6 +111,7 @@ function dispatch(method: string, body: RouteBody, deps: JenkinsRoutesDeps): Pro
   switch (method) {
     case 'triggered.list': {
       const sessionId = typeof body.sessionId === 'string' ? body.sessionId : undefined
+      const scope = body.scope === 'session' ? 'session' : 'all'
       const connection = typeof body.connection === 'string' ? body.connection : undefined
       const forceRefresh = body.refresh === true
       // workspace：默认 'current'（只显示当前会话所在工作区）；'all' = 展示全部（跨工作区）
@@ -135,6 +136,9 @@ function dispatch(method: string, body: RouteBody, deps: JenkinsRoutesDeps): Pro
           workspaceId,
           connection,
           status,
+          ...(scope === 'session' && sessionId !== undefined
+            ? { sessionId, includeSubagents: true }
+            : {}),
           limit: asInt(body.limit),
           offset: asInt(body.offset),
         })

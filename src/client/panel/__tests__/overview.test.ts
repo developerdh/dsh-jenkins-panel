@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { buildListQuery, formatRecordTime, isExternalRecord, isSubagentRecord, matchesFilter, overviewBranch, overviewJobPathVisible, overviewRecordLabel, overviewVersion, statusDotClass, workspaceFilterNotice } from '../overview-view.js'
+import { buildListQuery, formatRecordTime, isExternalRecord, isSubagentRecord, matchesFilter, sessionSourceLabel, shortSessionId, overviewBranch, overviewJobPathVisible, overviewRecordLabel, overviewVersion, statusDotClass, workspaceFilterNotice } from '../overview-view.js'
 import type { TriggerStatus } from '../../api.js'
 
 describe('matchesFilter（状态过滤多选）', () => {
@@ -146,5 +146,15 @@ describe('isExternalRecord（外部构建标识）', () => {
   it('marks only source=external records', () => {
     expect(isExternalRecord({ source: 'external' })).toBe(true)
     expect(isExternalRecord({ source: 'conversation' })).toBe(false)
+  })
+})
+
+
+describe('sessionSourceLabel（记录来源）', () => {
+  it('distinguishes external, subagent parent, and main session', () => {
+    expect(sessionSourceLabel({ source: 'external', sessionId: 'x' })).toBe('外部构建')
+    expect(sessionSourceLabel({ source: 'conversation', agent: 'subagent', sessionId: 'child', parentSessionId: 'abcdef123456' })).toBe('父会话 abcdef12')
+    expect(sessionSourceLabel({ source: 'conversation', agent: 'main', sessionId: 'main123456' })).toBe('会话 main1234')
+    expect(shortSessionId(undefined)).toBe('—')
   })
 })

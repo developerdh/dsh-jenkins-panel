@@ -57,6 +57,8 @@ export interface TriggerRecord {
   triggeredAt: number
   statusUpdatedAt: number
   sessionId: string
+  /** subagent 的直接父会话（main 记录缺省；用于面板按会话聚合并展示来源） */
+  parentSessionId?: string
   /** 所属工作区稳定 id（触发时解析；拿不到 → 固定 sentinel，见 UNKNOWN_WORKSPACE_ID） */
   workspaceId?: string
   /** 工作区名快照（触发时；展示时优先实时名，作为兜底） */
@@ -105,6 +107,8 @@ export interface TriggerInput {
   buildNumber?: number
   params: Record<string, unknown>
   sessionId: string
+  /** subagent 的直接父会话（触发工具从 session header 写入） */
+  parentSessionId?: string
   workspaceId?: string
   workspaceName?: string
   /** 触发工具默认为 true；false = fire-and-forget，完成后不唤醒会话 */
@@ -158,6 +162,8 @@ export interface TriggerListQuery {
   connection?: string
   /** 按会话过滤（可选；不再强制会话隔离，仅作细化） */
   sessionId?: string
+  /** sessionId 过滤时是否包含其直接 subagent 记录（父会话=sessionId） */
+  includeSubagents?: boolean
   status?: TriggerStatus[]
   limit?: number
   offset?: number
@@ -303,6 +309,7 @@ export class TriggerRegistry {
       triggeredAt: at,
       statusUpdatedAt: at,
       sessionId: input.sessionId,
+      ...(input.parentSessionId === undefined ? {} : { parentSessionId: input.parentSessionId }),
       workspaceId: input.workspaceId,
       workspaceName: input.workspaceName,
       ...(input.notify === undefined ? {} : { notify: input.notify }),
@@ -335,7 +342,12 @@ export class TriggerRegistry {
     let scoped = this.records
     if (query.workspaceId) scoped = scoped.filter((r) => (r.workspaceId ?? UNKNOWN_WORKSPACE_ID) === query.workspaceId)
     if (query.connection) scoped = scoped.filter((r) => r.connection === query.connection)
-    if (query.sessionId) scoped = scoped.filter((r) => r.sessionId === query.sessionId)
+    if (query.sessionId) {
+      scoped = scoped.filter((r) =>
+        r.sessionId === query.sessionId ||
+        (query.includeSubagents === true && r.parentSessionId === query.sessionId),
+      )
+    }
     const filtered = query.status && query.status.length > 0
       ? scoped.filter((r) => query.status!.includes(r.status))
       : scoped

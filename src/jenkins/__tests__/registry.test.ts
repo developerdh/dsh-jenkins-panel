@@ -517,6 +517,15 @@ describe('jenkins_build_wait 的终态等待', () => {
     expect(registry.workspaceIdOfSession('missing')).toBeUndefined()
   })
 
+  it('includeSubagents 包含当前会话及其直接子会话，排除其他会话', async () => {
+    const registry = await createTriggerRegistry(makeOptions())
+    await registry.recordTrigger(recordInput({ sessionId: 'main', buildNumber: 1 }))
+    await registry.recordTrigger(recordInput({ sessionId: 'child', parentSessionId: 'main', buildNumber: 2 }))
+    await registry.recordTrigger(recordInput({ sessionId: 'other', buildNumber: 3 }))
+    const result = registry.list({ sessionId: 'main', includeSubagents: true })
+    expect(result.records.map((r) => r.buildNumber).sort()).toEqual([1, 2])
+  })
+
   it('missing id 返回 not_found；delete 唤醒等待者', async () => {
     const registry = await createTriggerRegistry(makeOptions())
     await expect(registry.waitForTerminal('missing', { timeoutMs: 10 })).resolves.toEqual({ kind: 'not_found' })
