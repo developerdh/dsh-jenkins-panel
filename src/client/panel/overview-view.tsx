@@ -75,6 +75,11 @@ export function isSubagentRecord(record: Pick<TriggerRecord, 'agent'>, _activeSe
   return record.agent === 'subagent'
 }
 
+/** 是否有排队/构建中的记录（决定自动刷新是否强制 host 轮询 Jenkins）。 */
+export function hasInFlightRecords(records: readonly Pick<TriggerRecord, 'status'>[]): boolean {
+  return records.some((record) => record.status === 'queued' || record.status === 'running')
+}
+
 /** 过滤匹配（纯函数）：空选 = 全部 */
 export function matchesFilter(status: TriggerStatus, selected: ReadonlySet<TriggerStatus>): boolean {
   return selected.size === 0 || selected.has(status)
@@ -343,6 +348,9 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
       ...buildListQuery(filter, limit),
     })
 
+  const records = result?.records ?? []
+  const inFlight = hasInFlightRecords(records)
+
   // 主加载：filter/limit/scope/connection/refreshToken/reloadTick 变化时重拉当前页
   useEffect(() => {
     if (scope === 'session' && !sessionId) return
@@ -365,19 +373,20 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
     }
   }, [sessionId, scope, filter, limit, connection, refreshToken, reloadTick])
 
-  // visible 门控轮询：面板打开期间按 pollInterval 重拉（host 注册表状态在后台更新）
+  // visible 门控轮询：仅当存在在途记录时强制 host 立即轮询 Jenkins；
+  // 空闲时只读 registry 缓存，避免空转请求。
   useEffect(() => {
     if (!visible) return
     if (scope === 'session' && !sessionId) return
     const timer = setInterval(() => {
-      buildQuery()
+      buildQuery(inFlight)
         .then((res) => setResult(res))
         .catch(() => {
           // 轮询瞬时错误静默，下一轮重试
         })
     }, OVERVIEW_POLL_INTERVAL_MS)
     return () => clearInterval(timer)
-  }, [visible, sessionId, scope, connection, filter, limit])
+  }, [visible, sessionId, scope, connection, filter, limit, inFlight])
 
   const toggleFilter = (status: TriggerStatus) => {
     setFilter((prev) => {
@@ -407,7 +416,6 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
     return c
   }, [result])
 
-  const records = result?.records ?? []
   // P0-b：host 如实标注"当前工作区未解析"时，显式提示，避免 chip 与列表内容不符却不吭声
   const wsNotice = workspaceFilterNotice(scope === 'session' ? 'all' : 'current', result?.workspaceResolved)
 

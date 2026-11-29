@@ -22,7 +22,7 @@ describe('dsh-jenkins-panel host entry (HOST-M1-01 scaffold smoke)', () => {
     expect(config.panel.defaultWidth).toBe(560)
     expect(config.registry.maxPerSession).toBe(200)
     expect(config.registry.ttlDays).toBe(30)
-    expect(config.registry.pollIntervalMs).toBe(15_000)
+    expect(config.registry.pollIntervalMs).toBe(5_000)
     // token 不入 Config（凭据走 ctx.credentials credential-ref，architecture §6）
     expect('token' in config).toBe(false)
   })

@@ -19,7 +19,7 @@ const VALID_CONFIG: ConfigShape = {
     { name: 'test-env_1', url: 'https://test.example.com', username: 'ci', timeout: 30_000 },
   ],
   panel: { defaultWidth: 560 },
-  registry: { maxPerSession: 200, ttlDays: 30, pollIntervalMs: 15_000, trackExternal: true, externalScanIntervalMs: 60_000 },
+  registry: { maxPerSession: 200, ttlDays: 30, pollIntervalMs: 5_000, trackExternal: true, externalScanIntervalMs: 60_000 },
   analysis: { enabled: true, tailLines: 100 },
   notifications: { enabled: true, onSuccess: true, onFailure: false, onAborted: false, onStarted: true, startedThresholdMs: 30_000, debounceMs: 2_000 },
 }
@@ -86,7 +86,7 @@ describe('Config（Schemastery Schema：默认值与字符集 pattern）', () =>
     expect(config.panel.defaultWidth).toBe(560)
     expect(config.registry.maxPerSession).toBe(200)
     expect(config.registry.ttlDays).toBe(30)
-    expect(config.registry.pollIntervalMs).toBe(15_000)
+    expect(config.registry.pollIntervalMs).toBe(5_000)
     // 失败自动分析：默认开 + 首拉日志 100 行
     expect(config.analysis.enabled).toBe(true)
     expect(config.analysis.tailLines).toBe(100)

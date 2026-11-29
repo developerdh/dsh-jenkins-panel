@@ -119,7 +119,7 @@ export const Config: Schema<ConfigShape> = Schema.object({
   registry: Schema.object({
     maxPerSession: Schema.number().default(200), // 每会话最多保留的触发记录条数
     ttlDays: Schema.number().default(30), // 记录保留天数（超期清理）
-    pollIntervalMs: Schema.number().default(15_000), // 在途记录（排队/构建中）状态轮询间隔
+    pollIntervalMs: Schema.number().default(5_000), // 在途记录（排队/构建中）状态轮询间隔
     trackExternal: Schema.boolean().default(true), // 补录 Jenkins UI 触发的外部构建
     externalScanIntervalMs: Schema.number().default(60_000),
   }),

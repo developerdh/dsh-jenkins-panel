@@ -48,7 +48,7 @@ npm install github:developerdh/dsh-jenkins-panel
 | `connections` | `[]` | 连接清单（name/url/username/timeout；name 参与凭据 ref 派生，需唯一） |
 | `registry.maxPerSession` | `200` | 每会话保留的触发记录条数 |
 | `registry.ttlDays` | `30` | 触发记录保留天数 |
-| `registry.pollIntervalMs` | `15000` | 在途构建状态轮询间隔 |
+| `registry.pollIntervalMs` | `5000` | 在途构建状态轮询间隔 |
 | `registry.trackExternal` | `true` | 补录 Jenkins UI 直接触发的外部构建 |
 | `registry.externalScanIntervalMs` | `60000` | 外部构建扫描间隔 |
 | `analysis.enabled` | `true` | 构建失败自动分析总开关（含常驻轮询） |
@@ -65,6 +65,7 @@ npm install github:developerdh/dsh-jenkins-panel
 
 - 触发工具支持 `mode=async|wait|fire`；`wait` 自动关闭 notify/analyze 并返回 `nextAction=call_jenkins_build_wait`；
 - 某个 agent 首次调用 Jenkins 触发/重试后，插件才给**该 agent** 注册 `Jenkins 构建是异步的` 系统提示；不会给所有会话增加固定上下文；
+- 面板默认只看当前会话及其直接 subagent；有在途构建时每 5s 强制刷新 Jenkins，空闲时只读缓存；
 - 普通构建只发一条完成通知；
 - 排队超过 `startedThresholdMs`（默认 30s）才补一条「构建已开始」通知；
 - 失败默认由 `analysis` 任务书处理：模型只读查日志，给出「建议重试 / 不建议重试」；**只有用户明确要求才执行 retry，不自动连续重试**；

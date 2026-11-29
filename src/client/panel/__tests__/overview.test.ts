@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { buildListQuery, formatRecordTime, isExternalRecord, isSubagentRecord, matchesFilter, sessionSourceLabel, shortSessionId, overviewBranch, overviewJobPathVisible, overviewRecordLabel, overviewVersion, statusDotClass, workspaceFilterNotice } from '../overview-view.js'
+import { buildListQuery, formatRecordTime, hasInFlightRecords, isExternalRecord, isSubagentRecord, matchesFilter, sessionSourceLabel, shortSessionId, overviewBranch, overviewJobPathVisible, overviewRecordLabel, overviewVersion, statusDotClass, workspaceFilterNotice } from '../overview-view.js'
 import type { TriggerStatus } from '../../api.js'
 
 describe('matchesFilter（状态过滤多选）', () => {
@@ -156,5 +156,14 @@ describe('sessionSourceLabel（记录来源）', () => {
     expect(sessionSourceLabel({ source: 'conversation', agent: 'subagent', sessionId: 'child', parentSessionId: 'abcdef123456' })).toBe('父会话 abcdef12')
     expect(sessionSourceLabel({ source: 'conversation', agent: 'main', sessionId: 'main123456' })).toBe('会话 main1234')
     expect(shortSessionId(undefined)).toBe('—')
+  })
+})
+
+
+describe('hasInFlightRecords（自动强制刷新判定）', () => {
+  it('true only for queued/running records', () => {
+    expect(hasInFlightRecords([{ status: 'queued' }])).toBe(true)
+    expect(hasInFlightRecords([{ status: 'ok' }, { status: 'running' }])).toBe(true)
+    expect(hasInFlightRecords([{ status: 'ok' }, { status: 'fail' }])).toBe(false)
   })
 })

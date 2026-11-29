@@ -244,6 +244,8 @@ export class TriggerRegistry {
   private readonly logger: (message: string) => void
   /** 终态等待者：id → resolve 集合（只在本进程；插件重启后等待方自行超时/取消） */
   private readonly waiters = new Map<string, Set<(result: TriggerWaitResult) => void>>()
+  /** 防止定时轮询与 refreshNow 并发互相覆盖 dirty/写盘 */
+  private pollPromise: Promise<void> | undefined
 
   constructor(options: TriggerRegistryOptions) {
     this.options = options
@@ -454,6 +456,8 @@ export class TriggerRegistry {
 
   /** 强制即时刷新（绕过 visible 门控；打开构建详情/手动刷新时调用） */
   async refreshNow(): Promise<void> {
+    // 若定时轮询正在进行，先等它结束，再强制跑一轮，避免 refresh 被吞掉。
+    if (this.pollPromise !== undefined) await this.pollPromise
     await this.pollOnce()
   }
 
@@ -504,6 +508,12 @@ export class TriggerRegistry {
 
   /** 轮询一轮：在途记录（queued/running）逐条刷新；有变更即写盘 */
   async pollOnce(): Promise<void> {
+    if (this.pollPromise !== undefined) return this.pollPromise
+    this.pollPromise = this.pollInFlight().finally(() => { this.pollPromise = undefined })
+    return this.pollPromise
+  }
+
+  private async pollInFlight(): Promise<void> {
     const inFlight = this.records.filter((r) => r.status === 'queued' || r.status === 'running')
     for (const record of inFlight) {
       try {
