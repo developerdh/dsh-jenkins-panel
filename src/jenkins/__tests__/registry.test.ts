@@ -421,6 +421,30 @@ describe('持久化容错与门控', () => {
   })
 })
 
+describe('排队原因快照', () => {
+  it('queued 轮询把 queue why/stuck/blocked 写入记录', async () => {
+    const client = fakeClient({
+      getQueueItem: vi.fn(async () => ({
+        id: 7,
+        task: { name: 'deploy', url: 'u' },
+        why: 'Waiting for next available executor',
+        stuck: true,
+        blocked: false,
+        buildable: true,
+        timestamp: 1,
+      })),
+    })
+    const registry = await createTriggerRegistry(makeOptions({ getClient: async () => client }))
+    await registry.recordTrigger(recordInput({ queueId: 7 }))
+    await registry.pollOnce()
+    expect(registry.all[0]).toMatchObject({
+      queueWhy: 'Waiting for next available executor',
+      queueStuck: true,
+      queueBlocked: false,
+    })
+  })
+})
+
 describe('jenkins_build_wait 的终态等待', () => {
   it('已在终态立即返回；running → SUCCESS 时由轮询事件唤醒', async () => {
     const info: Partial<BuildInfo> = { building: true }

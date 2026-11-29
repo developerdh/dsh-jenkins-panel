@@ -81,6 +81,11 @@ export interface TriggerRecord {
   startedNotifiedAt?: number
   /** Jenkins 构建开始时间（info.timestamp） */
   startedAt?: number
+  /** 排队原因（Jenkins queue item.why；queued 时写入，用于面板反馈） */
+  queueWhy?: string
+  /** 排队项 stuck/blocked 快照 */
+  queueStuck?: boolean
+  queueBlocked?: boolean
   /** 终态快照（通知内容用；轮询时写入） */
   durationMs?: number
   buildUrl?: string
@@ -503,6 +508,20 @@ export class TriggerRegistry {
       if (record.queueId !== undefined) {
         const queueItem = await client.getQueueItem(record.queueId)
         buildNumber = queueItem?.executable?.number
+        if (queueItem !== undefined) {
+          if (queueItem.why !== record.queueWhy) {
+            record.queueWhy = queueItem.why
+            this.dirty = true
+          }
+          if (queueItem.stuck !== record.queueStuck) {
+            record.queueStuck = queueItem.stuck
+            this.dirty = true
+          }
+          if (queueItem.blocked !== record.queueBlocked) {
+            record.queueBlocked = queueItem.blocked
+            this.dirty = true
+          }
+        }
       }
       // 兜底：队列项已清理/无 queueId（如 retry 未拿到 queueId）→ 用任务最新一次构建裁决。
       // 仅当该构建晚于（容 30s 时钟偏差）本记录触发时刻、且未被其它在途记录占用才认领，避免误配历史构建。

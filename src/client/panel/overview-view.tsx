@@ -496,6 +496,9 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
                   {overviewJobPathVisible(r, overviewRecordLabel(r)) && (
                     <span className="jenkins_overviewJob" title={`任务 ${r.jobName}`}>{r.jobName}</span>
                   )}
+                  {r.status === 'queued' && r.queueWhy && (
+                    <span className="jenkins_queueWhy" title={r.queueWhy}>排队：{r.queueWhy}</span>
+                  )}
                 </span>
               </span>
             </div>

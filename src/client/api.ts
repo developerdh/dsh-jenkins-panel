@@ -352,6 +352,10 @@ export interface TriggerRecord {
   workspaceId?: string
   /** 工作区显示名（host 已按「实时名优先 → 快照兜底 → 未知」解析好） */
   workspaceName?: string
+  /** queued 时的 Jenkins 排队原因 */
+  queueWhy?: string
+  queueStuck?: boolean
+  queueBlocked?: boolean
   source: 'conversation'
 }
 

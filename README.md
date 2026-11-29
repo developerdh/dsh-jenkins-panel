@@ -67,7 +67,7 @@ npm install github:developerdh/dsh-jenkins-panel
 - 通知只回触发它的 DSH Session，不发飞书群；
 - 会话离线时保留 pending，后台按指数退避重试（30s 起，上限 5min，最多 5 次）；
 - Jenkins 卡住的步骤：先 `/stop`，无效时面板「强制终止」走 `/kill`；
-- 通知投递失败/离线 pending 已支持指数退避重试；排队位置通知尚未实现，见 [开发计划](./docs/development-plan.md)。
+- 通知投递失败/离线 pending 已支持指数退避重试；排队原因已在面板显示，排队位置通知仍待补。
 
 ## 取消构建
 

@@ -26,7 +26,7 @@
 
 ```text
 lint / typecheck / test / build 通过
-487 tests
+488 tests
 ```
 
 ## P0 / P1（已完成）
@@ -51,10 +51,10 @@ lint / typecheck / test / build 通过
 
 ## P2（未实现）
 
-### 1. 排队位置 / 原因通知
+### 1. 排队位置通知
 
-- 当前 trigger 返回 `queueUrl`；
-- 可选：排队超过阈值后带队列位置/`why`；
+- 当前 trigger 返回 `queueUrl`，面板已显示 queued 的 `why/stuck/blocked`；
+- 位置仍需额外 `queue.list` 排序，暂未加入通知；
 - 默认不频繁唤醒模型。
 
 ### 2. 多构建批量策略
