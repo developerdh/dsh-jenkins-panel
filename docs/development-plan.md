@@ -26,7 +26,7 @@
 
 ```text
 lint / typecheck / test / build 通过
-489 tests
+490 tests
 ```
 
 ## P0 / P1（已完成）
@@ -71,7 +71,7 @@ lint / typecheck / test / build 通过
 ## 其他已知缺口
 
 - Jenkins CSRF crumb 已支持 403 自动重试（带 crumb + session cookie）；
-- **手动构建不跟踪**：只通知插件触发的记录；
+- **外部手动构建不跟踪**：面板重试已写入触发记录；Jenkins UI 直接触发仍不跟踪；
 - **失败摘要不落通知**：只给 `failureStage`，日志由模型调用 `jenkins_build_log`；
 - **插件 host 日志无模型工具**：模型可读 Jenkins 构建日志，但读不到插件内部 host 日志；
 - **成功/失败构建 wait E2E 已完成**（#5638 SUCCESS / #5607 FAILURE，failureStage=docker_login）；

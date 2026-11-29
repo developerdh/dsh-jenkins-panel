@@ -302,12 +302,41 @@ async function buildLogStream(body: RouteBody, deps: JenkinsRoutesDeps): Promise
   return client.getProgressiveLog(fullName, asInt(body.buildNumber), asInt(body.startByte) ?? 0)
 }
 
-/** build.retry：复用上次构建参数重跑（POST /rebuild，无 wait——面板触发后自行刷新状态） */
-async function buildRetry(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ ok: boolean; message: string }> {
+function parseQueueId(queueUrl: string | undefined): number | undefined {
+  if (queueUrl === undefined) return undefined
+  const match = /\/queue\/item\/(\d+)\/?/.exec(queueUrl)
+  return match === null ? undefined : Number(match[1])
+}
+
+/** build.retry：复用上次构建参数重跑（POST /rebuild），并写入触发记录，供面板总览追踪。 */
+async function buildRetry(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ ok: boolean; message: string; triggerId?: string }> {
   const client = await deps.getClient(body.connection)
-  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'))
-  await client.retryBuild(fullName, asInt(body.buildNumber))
-  return { ok: true, message: `已重试 ${fullName}` }
+  const { fullName, displayName } = await resolveJobPath(client, requireString(body, 'jobName'))
+  const retry = await client.retryBuild(fullName, asInt(body.buildNumber))
+  const queueUrl = retry?.queueUrl
+  const queueId = parseQueueId(queueUrl)
+  const sessionId = typeof body.sessionId === 'string' && body.sessionId !== '' ? body.sessionId : undefined
+  let record: Awaited<ReturnType<typeof deps.triggerRegistry.recordTrigger>> | undefined
+  if (sessionId !== undefined) {
+    const workspaceId = (await deps.resolveWorkspaceId?.(sessionId)) ?? UNKNOWN_WORKSPACE_ID
+    record = await deps.triggerRegistry.recordTrigger({
+      connection: body.connection ?? deps.registry.defaultConnection,
+      jobName: fullName,
+      displayName: displayName ?? fullName,
+      queueId,
+      params: {},
+      sessionId,
+      workspaceId,
+      workspaceName: deps.workspaceNameOf?.(workspaceId),
+      notify: true,
+      analyze: true,
+    })
+  }
+  return {
+    ok: true,
+    message: `已重试 ${fullName}${record === undefined ? '' : `（已加入总览）`}`,
+    ...(record === undefined ? {} : { triggerId: record.id }),
+  }
 }
 
 /** build.cancel：排队中=取消排队（queueId 或按 jobName 查 queue.list），运行中=stop */

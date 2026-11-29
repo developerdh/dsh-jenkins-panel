@@ -84,7 +84,7 @@ interface Bed {
   deps: JenkinsRoutesDeps
   client: JenkinsClient
   getClient: ReturnType<typeof vi.fn>
-  triggerRegistry: { list: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn>; refreshNow: ReturnType<typeof vi.fn>; workspaceIdOfSession: ReturnType<typeof vi.fn> }
+  triggerRegistry: { list: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn>; refreshNow: ReturnType<typeof vi.fn>; workspaceIdOfSession: ReturnType<typeof vi.fn>; recordTrigger: ReturnType<typeof vi.fn> }
   route: WebRoute
 }
 
@@ -96,6 +96,11 @@ function createBed(overrides?: Partial<JenkinsRoutesDeps>): Bed {
     delete: vi.fn(async () => 1),
     refreshNow: vi.fn(async () => {}),
     workspaceIdOfSession: vi.fn(() => undefined),
+    recordTrigger: vi.fn(async (input: { jobName: string; sessionId: string }) => ({
+      id: 'retry-rec', connection: 'prod', jobName: input.jobName, displayName: input.jobName,
+      params: {}, status: 'queued', triggeredAt: 1, statusUpdatedAt: 1, sessionId: input.sessionId,
+      source: 'conversation',
+    })),
   }
   const listConnections = vi.fn(async () => [{ name: 'prod', isDefault: true, hasToken: true }])
   const ctx = {
@@ -312,6 +317,16 @@ describe('build.log.stream / build.retry / build.cancel / build.delete（CLIENT-
     const res = await invoke(bed.route, 'POST', '/jenkins/api/build.retry', { jobName: 'deploy' })
     expect(bed.client.retryBuild).toHaveBeenCalledWith('project/deploy', undefined)
     expect(res.payload).toMatchObject({ ok: true, value: { ok: true } })
+  })
+
+  it('build.retry writes a trigger record when sessionId is present', async () => {
+    const bed = bedWithJob()
+    bed.client.retryBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins/queue/item/88/' }))
+    const res = await invoke(bed.route, 'POST', '/jenkins/api/build.retry', { jobName: 'deploy', sessionId: 's1' })
+    expect(bed.triggerRegistry.recordTrigger).toHaveBeenCalledWith(expect.objectContaining({
+      jobName: 'project/deploy', queueId: 88, sessionId: 's1', notify: true, analyze: true,
+    }))
+    expect(res.payload).toMatchObject({ ok: true, value: { ok: true, triggerId: 'retry-rec' } })
   })
 
   it('build.cancel stops a running build by buildNumber', async () => {

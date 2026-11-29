@@ -346,7 +346,8 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         const mode = args.mode === 'wait' ? 'wait' : args.mode === 'fire' ? 'fire' : 'async'
         const notify = mode === 'async' && deps.notifyDefault !== false && args.notify !== false
         const analyze = mode === 'async' && args.analyze !== false
-        const { queueUrl } = await client.retryBuild(fullName)
+        const retry = await client.retryBuild(fullName)
+        const queueUrl = retry?.queueUrl
         const queueId = queueIdFromUrl(queueUrl)
         // 用户要求：retry 同 trigger 取消 wait——恒不等待，重试即返回。
         const record = await recordTriggered(deps, exec, {

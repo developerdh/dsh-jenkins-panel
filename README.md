@@ -123,7 +123,7 @@ pnpm typecheck  # tsc 双 tsconfig
 ## 开发计划与已知边界
 
 - [开发计划](./docs/development-plan.md)
-- 已知缺口：手动构建跟踪。
+- 已知缺口：Jenkins UI 直接触发的外部构建仍不跟踪（面板重试已跟踪）。
 - 通知投递重试只重发消息，绝不重跑构建。
 
 ## 商标与归属
