@@ -74,7 +74,7 @@ lint / typecheck / test / build 通过
 - **手动构建不跟踪**：只通知插件触发的记录；
 - **失败摘要不落通知**：只给 `failureStage`，日志由模型调用 `jenkins_build_log`；
 - **插件 host 日志无模型工具**：模型可读 Jenkins 构建日志，但读不到插件内部 host 日志；
-- **成功构建 E2E 已完成**（#5638）；失败构建 E2E 尚未覆盖；
+- **成功/失败构建 wait E2E 已完成**（#5638 SUCCESS / #5607 FAILURE，failureStage=docker_login）；
 - **通知重试为固定 30s/5 次**，尚未做指数退避。
 
 ## 里程碑
@@ -82,7 +82,7 @@ lint / typecheck / test / build 通过
 1. **M1（当前）**：右侧栏 UI、触发/通知闭环；
 2. **M2**：通知配置 UI；
 3. **M3**：排队位置/原因与可观测性；
-4. **M4**：失败构建 E2E、通知退避策略。
+4. **M4**：通知退避策略、队列位置。
 
 ## 设计约束
 

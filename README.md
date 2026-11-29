@@ -121,7 +121,7 @@ pnpm typecheck  # tsc 双 tsconfig
 ## 开发计划与已知边界
 
 - [开发计划](./docs/development-plan.md)
-- 已知缺口：排队位置通知、通知细项配置、Jenkins CSRF crumb、手动构建跟踪、失败构建 E2E。
+- 已知缺口：排队位置通知、通知细项配置、Jenkins CSRF crumb、手动构建跟踪。
 - 通知投递重试只重发消息，绝不重跑构建。
 
 ## 商标与归属
