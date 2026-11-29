@@ -10,10 +10,11 @@
 
 ## 功能
 
-- **AI 工具（host 半）**：25 个 `jenkins_*` 工具对模型可见——构建触发/状态/日志/历史/产物、任务搜索与智能解析（多候选停下询问）、队列/工作空间/连接测试等；触发成功自动写入触发记录注册表（持久化，跨重启保留）。
+- **AI 工具（host 半）**：26 个 `jenkins_*` 工具对模型可见——构建触发/状态/日志/历史/产物、任务搜索与智能解析（多候选停下询问）、队列/工作空间/连接测试等；触发成功自动写入触发记录注册表（持久化，跨重启保留）。
 - **右侧栏面板（client 半）**：接入 dsh 官方右侧栏，含总览（对话触发的构建记录 + 状态过滤实时刷新）、任务（多连接切换 + 多层级折叠树 + 搜索）、构建详情（日志 tail/分段/自动跟随、产物下载、工作空间清理、取消 / 强制终止）。
 - **失败自动分析**：对话触发的构建失败（FAILURE）后，自动向触发会话回推一条分析任务书，由会话内 AI 只读排查日志并输出结构化失败总结（结论 / 关键报错 / 可能原因 / 修复建议）。可在配置中关闭。
 - **构建完成主动通知**：插件触发的构建成功后默认主动回推触发会话一条短通知（任务、应用、版本、耗时、链接），模型可直接结束 turn，无需 sleep/轮询；`notify=false` 可对单次触发关闭。失败默认仍走自动分析，避免重复唤醒。
+- **自动 build subagent**：`jenkins_build_delegate` 直接创建独立 subagent，子 agent 内完成 `trigger(mode=wait) → wait → 失败日志分析`，主 agent 只收摘要。
 - **构建等待**：`jenkins_build_wait` 事件驱动等待终态，不轮询、不消耗模型等待 token；优先按 `triggerId` 等待，也可按 `jobName + buildNumber` 等手动构建。
 - **触发元信息**：`jenkins_build_trigger` / `jenkins_build_retry` 立即返回 `triggerId`、`queueId`、`queueUrl`、`jobName`、`status` 和脱敏后的参数，模型不再为了拿构建链接而轮询。
 - **连接与凭据**：多 Jenkins 连接管理走 dsh 官方设置页分区；每连接 Token 存 dsh 凭据服务（credential-ref），明文不落配置。
@@ -93,12 +94,13 @@ POST 遇 403 时会自动尝试 Jenkins CSRF crumb 并以同一 session cookie �
 
 ```text
 主 agent
-  → subagent
-      → jenkins_build_trigger(mode=wait)
-      → jenkins_build_wait(triggerId)
-      → 失败时 jenkins_build_log
-      → 返回摘要
-  ← subagent 完成
+  → jenkins_build_delegate(job, params)
+      → 自动创建 subagent
+          → jenkins_build_trigger(mode=wait)
+          → jenkins_build_wait(triggerId)
+          → 失败时 jenkins_build_log
+          → 返回摘要
+  ← subagent 完成通知
 ```
 
 - subagent 在 `wait` 期间不会提前结束，主 agent 不会提前收到“子任务完成”；

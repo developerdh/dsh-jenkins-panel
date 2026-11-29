@@ -38,6 +38,12 @@ export interface JenkinsToolsDeps {
   workspaceOf?: (sessionId: string) => Promise<{ id: string; name: string } | undefined>
   /** 构建完成后主动通知触发会话的默认值（notifications.enabled） */
   notifyDefault?: boolean
+  /** 创建独立 build subagent（主 agent 只拿 subagent 结果，不把构建上下文留在主会话） */
+  startBuildSubagent?: (
+    input: { connection?: string; jobName: string; parameters?: Record<string, unknown>; name?: string },
+    parent: unknown,
+    signal: AbortSignal,
+  ) => Promise<{ name: string; childId: string }>
 }
 
 /** 文本内容块（output.render 用；ContentBlock 文本形态，无需显式类型导入） */

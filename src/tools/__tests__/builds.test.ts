@@ -384,3 +384,27 @@ describe('jenkins_build_wait', () => {
     expect(value).toMatchObject({ triggerId: 'wait-2', state: 'timeout', timedOut: true })
   })
 })
+
+describe('jenkins_build_delegate', () => {
+  it('creates a subagent with the build task and returns its identity', async () => {
+    const startBuildSubagent = vi.fn(async () => ({ name: 'build-1', childId: 'child-1' }))
+    const bed = createBed({ startBuildSubagent })
+    const byName = new Map(defineBuildTools(bed.deps).map((t) => [t.name, t]))
+    const value = await runTool(byName.get('jenkins_build_delegate')!, {
+      connection: 'ai-dx',
+      jobName: 'ai-dx',
+      parameters: { app_name: 'demo' },
+      name: 'build-1',
+    }) as Record<string, unknown>
+    expect(startBuildSubagent).toHaveBeenCalledWith(
+      { connection: 'ai-dx', jobName: 'ai-dx', parameters: { app_name: 'demo' }, name: 'build-1' },
+      expect.anything(),
+      expect.any(AbortSignal),
+    )
+    expect(value).toEqual({
+      subagent: 'build-1',
+      childId: 'child-1',
+      nextAction: 'end_turn_wait_for_subagent_result',
+    })
+  })
+})

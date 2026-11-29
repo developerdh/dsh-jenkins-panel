@@ -2,8 +2,8 @@
  * jenkins_* 工具注册汇总（HOST-M1-06 + M1-07）
  *
  * `registerJenkinsTools(ctx, deps)`（architecture §2.1 调用形态）：
- * 用 @deepseek-ai/dsh-tools 的 defineTool 注册全部 24 个工具
- * （job 5 + build 10 + ops 9：队列/工作空间/结构/连接测试/连接清单），
+ * 用 @deepseek-ai/dsh-tools 的 defineTool 注册全部 26 个工具
+ * （job 5 + build 12 + ops 9：队列/工作空间/结构/连接测试/连接清单），
  * 工具名前缀统一 `jenkins_*`（与 better-sidebar `sidebar_*` 命名隔离）。
  * deps 由接线方（apply/HOST-M1-05）组装：registry（连接注册表 M1-03）、
  * getClient（clientFor 绑定）、listConnections（连接清单，jenkins_connection_list 用）、
@@ -19,7 +19,7 @@ import { type JenkinsToolsDeps } from './shared.js'
 export type { JenkinsToolsDeps }
 
 /**
- * 注册全部 jenkins_* 工具（job 5 + build 10 + ops 9）。
+ * 注册全部 jenkins_* 工具（job 5 + build 12 + ops 9）。
  *
  * ⚠️ 生命周期（0.2.0 实测勘误）：`ctx.tools.register` 返回的 disposer 是工具唯一的注销
  * 通道（同层重复注册直接失败），不能依赖「随 fiber 卸载自动清理」——插件重载/重装时

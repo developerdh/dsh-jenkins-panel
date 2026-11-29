@@ -10,7 +10,7 @@
 - 右侧栏「Jenkins面板」页签，和「会话信息 / 任务」同属官方右侧栏；
 - 构建取消 / 强制终止（stop → term → kill）能力，面板「强制终止」走 `/kill`；
 - `jenkins_build_wait` 事件驱动等待（triggerId / 手动构建），支持超时和取消；
-- subagent 构建模式：`mode=wait`（自动 notify=false + analyze=false）+ wait，主 agent 只收摘要；面板从父会话/触发记录反推子会话工作区。
+- subagent 构建模式：`jenkins_build_delegate` 自动创建子 agent，子 agent 用 `mode=wait` + wait，主 agent 只收摘要；面板从父会话/触发记录反推子会话工作区。
 - 总览/任务/构建详情、日志、产物、工作空间；
 - 多连接、凭据服务、设置页/插件页连接配置；
 - 触发记录注册表（持久化、TTL、并发去重）；
@@ -26,7 +26,7 @@
 
 ```text
 lint / typecheck / test / build 通过
-490 tests
+492 tests
 ```
 
 ## P0 / P1（已完成）

@@ -251,6 +251,17 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
       return undefined
     }
   }
+  // subagent 服务（可选）：用于 jenkins_build_delegate；未接线时该工具报错，其余工具不受影响。
+  let subagentsService: {
+    startActivation: (spec: unknown) => Promise<{ name: string; childId: string }>
+  } | undefined
+  ctx.inject(['subagents'], (subagentCtx) => {
+    const service = (subagentCtx as unknown as {
+      subagents?: { startActivation: (spec: unknown) => Promise<{ name: string; childId: string }> }
+    }).subagents
+    if (service !== undefined) subagentsService = service
+  })
+
   // ⑥ 触发记录注册表（M1-08）：数据目录 = $DSH_HOME（HOST-M1-08 口径），file = $DSH_HOME/dsh-jenkins-panel/registry.json
   //   analysis.enabled（默认开）双职责：注册表 watchAlways 常驻轮询（面板关闭也能发现失败）
   //   + 在途→fail 流转瞬间回调分析推送器（handleBuildFailed 指向后置赋值，轮询定时器晚于此生效）
@@ -299,6 +310,31 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
     triggerRegistry,
     workspaceOf,
     notifyDefault: config.notifications.enabled,
+    startBuildSubagent: async (input, parent, signal) => {
+      if (subagentsService === undefined) throw new Error('DSH subagent 服务未接线；请使用 jenkins_build_trigger + jenkins_build_wait')
+      const params = input.parameters === undefined ? '（无）' : JSON.stringify(input.parameters)
+      const prompt = [
+        '你是 Jenkins 构建 subagent。严格执行一次构建，不要创建更多 subagent，不要修改仓库。',
+        `连接：${input.connection ?? '默认连接'}`,
+        `任务：${input.jobName}`,
+        `参数：${params}`,
+        '步骤：',
+        '1. 调用 jenkins_build_trigger，带相同 connection/jobName/parameters，mode=wait。',
+        '2. 从返回结果取 triggerId，调用 jenkins_build_wait({ triggerId, timeoutMs: 1800000 })。',
+        '3. state=fail 时调用 jenkins_build_log（tail=100）读取关键错误；state=ok 不要拉日志。',
+        '4. 不要 sleep、不要轮询 jenkins_build_status、不要在 wait 前结束。',
+        '5. 最终只返回：triggerId、buildNumber、state、result、durationMs、url、failureStage、关键错误摘要。',
+      ].join('\n')
+      return subagentsService.startActivation({
+        provider: 'spawn',
+        label: `Jenkins build: ${input.jobName}`.slice(0, 120),
+        ...(input.name === undefined ? {} : { name: input.name }),
+        prompt: [{ type: 'text', text: prompt }],
+        parent: parent as never,
+        signal,
+        delivery: 'parent',
+      })
+    },
     listConnections: () => listConnections(registry, ctx.credentials),
   })
   // ⑨ /jenkins/api/* 路由（HOST-M1-09）：面板取数；workspace='current' 解析当前工作区，conn.list 数据源 = listConnections 绑定
