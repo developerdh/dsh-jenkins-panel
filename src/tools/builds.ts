@@ -5,8 +5,8 @@
  * - build_trigger 顺序（architecture §2.3）：解析名称 → 现拉参数 → 校验/合并 → 触发；
  *   成功后写触发记录注册表（recordTriggered，会话上下文缺失则跳过）；
  *   **不提供 wait 入口（用户要求取消）**：恒不等待、触发即返回 { queueId? }；
- * - build_retry 保留 wait（用户未要求取消）：/rebuild 后轮询 lastBuild 变化至终态，
- *   pollInterval 下限 1s、timeout 上限 30min（可参数覆盖）；
+ * - build_retry 恒不等待（与 trigger 一致）：/rebuild 后立即返回，由通知或 wait 跟进；
+ * - jenkins_build_wait：triggerId 事件驱动，手动 jobName+buildNumber 走 host 轮询；
  * - build_log：tail/limit 必带其一（无则拒绝，验收口径），超限追加分页提示。
  */
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -15,7 +15,7 @@ import { getAllBuildHistory } from '../jenkins/all-build-history.js'
 import type { TriggerRecord, TriggerWaitResult } from '../jenkins/registry.js'
 import type { BuildResult, ParameterDefinition } from '../jenkins/types.js'
 import { redactParams } from '../jenkins/params.js'
-import { ensureAsyncBuildPrompt, NEXT_ACTION_NO_NOTIFICATION, NEXT_ACTION_WAIT_NOTIFICATION, triggerNotice } from '../prompts.js'
+import { ensureAsyncBuildPrompt, NEXT_ACTION_FIRE_AND_FORGET, NEXT_ACTION_NO_NOTIFICATION, NEXT_ACTION_WAIT_NOTIFICATION, triggerNotice } from '../prompts.js'
 import { asJson, queueIdFromUrl, recordTriggered, resolveJobPath, sleep, textContent, type JenkinsToolsDeps } from './shared.js'
 
 /** 参数合并：默认值（非空）打底 + 模型提供值覆盖（校验/合并口径） */
@@ -147,8 +147,9 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         jobName: { type: 'string', description: '任务名或路径（多候选时停下询问）', required: true },
         parameters: { type: 'object', additionalProperties: true, description: '构建参数（覆盖默认值；缺省用任务默认参数）' },
         delay: { type: 'integer', description: '延迟触发（秒）' },
-        notify: { type: 'boolean', description: '构建完成时主动回推当前会话（默认 true；subagent wait 模式设 false）' },
-        analyze: { type: 'boolean', description: '失败时自动回推分析任务书（默认 true；subagent wait 模式设 false，由子 agent 自己读日志）' },
+        mode: { type: 'string', description: 'async=完成通知（默认）；wait=不发通知并调用 wait；fire=不通知、不分析、不等待' },
+        notify: { type: 'boolean', description: '构建完成时主动回推当前会话（mode=async 时生效，默认 true）' },
+        analyze: { type: 'boolean', description: '失败时自动回推分析任务书（mode=async 时生效，默认 true）' },
       },
       output: { schema: { type: 'json', description: '{ triggerId?, queueId?, queueUrl?, jobName, displayName, status, notify, params }' }, render: (_args, value) => textContent(value) },
       async execute(args, exec) {
@@ -156,8 +157,9 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         const { fullName, displayName } = await resolveJobPath(client, args.jobName)
         const definitions = await client.getJobParams(fullName)
         const merged = mergeParams(definitions, args.parameters)
-        const notify = deps.notifyDefault !== false && args.notify !== false
-        const analyze = args.analyze !== false
+        const mode = args.mode === 'wait' ? 'wait' : args.mode === 'fire' ? 'fire' : 'async'
+        const notify = mode === 'async' && deps.notifyDefault !== false && args.notify !== false
+        const analyze = mode === 'async' && args.analyze !== false
         if (args.delay && args.delay > 0) await sleep(args.delay * 1000)
         const { queueUrl } = await client.triggerBuild(fullName, merged)
         const queueId = queueIdFromUrl(queueUrl)
@@ -180,10 +182,13 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
           jobName: fullName,
           displayName: displayName ?? fullName,
           status: 'queued',
+          mode,
           notify,
           params: redactParams(merged),
-          nextAction: notify ? NEXT_ACTION_WAIT_NOTIFICATION : NEXT_ACTION_NO_NOTIFICATION,
-          notice: triggerNotice(notify),
+          nextAction: mode === 'fire'
+            ? NEXT_ACTION_FIRE_AND_FORGET
+            : notify ? NEXT_ACTION_WAIT_NOTIFICATION : NEXT_ACTION_NO_NOTIFICATION,
+          notice: triggerNotice(notify, mode === 'fire'),
         })
       },
     }),
@@ -330,15 +335,17 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径', required: true },
-        notify: { type: 'boolean', description: '构建完成时主动回推当前会话（默认 true；subagent wait 模式设 false）' },
-        analyze: { type: 'boolean', description: '失败时自动回推分析任务书（默认 true；subagent wait 模式设 false）' },
+        mode: { type: 'string', description: 'async=完成通知（默认）；wait=不发通知并调用 wait；fire=不通知、不分析、不等待' },
+        notify: { type: 'boolean', description: '构建完成时主动回推当前会话（mode=async 时生效，默认 true）' },
+        analyze: { type: 'boolean', description: '失败时自动回推分析任务书（mode=async 时生效，默认 true）' },
       },
       output: { schema: { type: 'json', description: '{ triggerId?, queueId?, queueUrl?, jobName, displayName, status, notify, params }' }, render: (_args, value) => textContent(value) },
       async execute(args, exec) {
         const client = await deps.getClient(args.connection)
         const { fullName, displayName } = await resolveJobPath(client, args.jobName)
-        const notify = deps.notifyDefault !== false && args.notify !== false
-        const analyze = args.analyze !== false
+        const mode = args.mode === 'wait' ? 'wait' : args.mode === 'fire' ? 'fire' : 'async'
+        const notify = mode === 'async' && deps.notifyDefault !== false && args.notify !== false
+        const analyze = mode === 'async' && args.analyze !== false
         const { queueUrl } = await client.retryBuild(fullName)
         const queueId = queueIdFromUrl(queueUrl)
         // 用户要求：retry 同 trigger 取消 wait——恒不等待，重试即返回。
@@ -358,10 +365,13 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
           jobName: fullName,
           displayName: displayName ?? fullName,
           status: 'queued',
+          mode,
           notify,
           params: {},
-          nextAction: notify ? NEXT_ACTION_WAIT_NOTIFICATION : NEXT_ACTION_NO_NOTIFICATION,
-          notice: triggerNotice(notify),
+          nextAction: mode === 'fire'
+            ? NEXT_ACTION_FIRE_AND_FORGET
+            : notify ? NEXT_ACTION_WAIT_NOTIFICATION : NEXT_ACTION_NO_NOTIFICATION,
+          notice: triggerNotice(notify, mode === 'fire'),
         })
       },
     }),

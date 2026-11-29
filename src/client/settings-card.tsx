@@ -193,6 +193,14 @@ export function settingsOfSection(section: Record<string, unknown> | undefined):
   }
 }
 
+/** 读 Config section 的 notifications.enabled（缺省 true，与 host Schema 默认一致）。 */
+export function notificationsEnabledOf(section: Record<string, unknown> | undefined): boolean {
+  const notifications = section?.notifications
+  if (typeof notifications !== 'object' || notifications === null) return true
+  const enabled = (notifications as Record<string, unknown>).enabled
+  return typeof enabled === 'boolean' ? enabled : true
+}
+
 /** 读 Config section 的 analysis.enabled（缺省 true，与 host Schema 默认一致） */
 export function analysisEnabledOf(section: Record<string, unknown> | undefined): boolean {
   const analysis = section?.analysis
@@ -208,7 +216,7 @@ export function analysisEnabledOf(section: Record<string, unknown> | undefined):
  */
 export function sectionSetOp(
   section: Record<string, unknown> | undefined,
-  next: SectionSettings & { analysisEnabled: boolean },
+  next: SectionSettings & { analysisEnabled: boolean; notificationsEnabled?: boolean },
 ): { op: 'set'; path: string[]; value: Record<string, unknown> } {
   const base = section ?? {}
   return {
@@ -219,6 +227,12 @@ export function sectionSetOp(
       defaultConnection: next.defaultConnection,
       connections: next.connections,
       analysis: { ...(typeof base.analysis === 'object' && base.analysis !== null ? base.analysis : {}), enabled: next.analysisEnabled },
+      ...(next.notificationsEnabled === undefined ? {} : {
+        notifications: {
+          ...(typeof base.notifications === 'object' && base.notifications !== null ? base.notifications : {}),
+          enabled: next.notificationsEnabled,
+        },
+      }),
     },
   }
 }
@@ -258,6 +272,7 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
   const [conns, setConns] = useState<ConnRow[]>([])
   const [defaultConn, setDefaultConn] = useState('')
   const [analysisEnabled, setAnalysisEnabled] = useState(true)
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true)
   const [tokenStatus, setTokenStatus] = useState<Record<string, boolean>>({})
   const [editing, setEditing] = useState<string | null>(null)
   const [formOpen, setFormOpen] = useState(false)
@@ -313,6 +328,7 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
           setConns(s.connections)
           setDefaultConn(s.defaultConnection)
           setAnalysisEnabled(analysisEnabledOf(snap.value))
+          setNotificationsEnabled(notificationsEnabledOf(snap.value))
         }
       }
       sync()
@@ -323,10 +339,14 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
 
   /** 统一持久化通路：插件页 = 宿主 mutate（整段根 set）；设置页 = settings.update 路由。
    *  analysis 显式传参（toggle 场景 state 更新异步，闭包读旧值）。 */
-  const persistSettings = async (next: SectionSettings, analysis: boolean = analysisEnabled): Promise<void> => {
+  const persistSettings = async (
+    next: SectionSettings,
+    analysis: boolean = analysisEnabled,
+    notifications: boolean = notificationsEnabled,
+  ): Promise<void> => {
     if (!writable) throw new Error('当前环境不可写配置（宿主未开放该命名空间）')
     if (configForm) {
-      const ok = await configForm.mutate([sectionSetOp(sectionRef.current, { ...next, analysisEnabled: analysis })])
+      const ok = await configForm.mutate([sectionSetOp(sectionRef.current, { ...next, analysisEnabled: analysis, notificationsEnabled: notifications })])
       if (!ok) throw new Error('宿主拒绝了配置写入（可能已被他人修改，请重试）')
       return
     }
@@ -342,6 +362,22 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
       await persistSettings({ defaultConnection: defaultConn, connections: conns }, next)
       setAnalysisEnabled(next)
       setOpMessage(`失败自动分析已${next ? '开启' : '关闭'}`)
+    } catch (err) {
+      setOpMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 构建完成通知开关（仅插件页配置通路）。 */
+  const toggleNotifications = async () => {
+    const next = !notificationsEnabled
+    setBusy(true)
+    setOpMessage(null)
+    try {
+      await persistSettings({ defaultConnection: defaultConn, connections: conns }, analysisEnabled, next)
+      setNotificationsEnabled(next)
+      setOpMessage(`构建完成通知已${next ? '开启' : '关闭'}`)
     } catch (err) {
       setOpMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -602,6 +638,28 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
           <div className="jenkins_ops">
             <button type="button" className="jenkins_pillBtn" onClick={toggleAnalysis} disabled={busy || !writable}>
               {analysisEnabled ? '关闭' : '开启'}
+            </button>
+            {!writable && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>当前环境不可写配置</span>}
+          </div>
+        </div>
+      )}
+
+      {configForm && (
+        <div className="jenkins_connCard" data-dsh-jenkins-panel-notifications-toggle="">
+          <div className="jenkins_connCardTop">
+            <span className="jenkins_connCardName">构建完成通知</span>
+            <span className={notificationsEnabled ? 'jenkins_testResult jenkins_testOk' : 'jenkins_testResult jenkins_testFail'}>
+              <span className="jenkins_testDot" />
+              {notificationsEnabled ? '已开启' : '已关闭'}
+            </span>
+          </div>
+          <div className="jenkins_connCardKv">
+            <span className="jenkins_kvKey">说明</span>
+            <span className="jenkins_connCardV">插件触发的构建完成后，向触发会话回推短通知；会话离线时保留 pending 并重试</span>
+          </div>
+          <div className="jenkins_ops">
+            <button type="button" className="jenkins_pillBtn" onClick={toggleNotifications} disabled={busy || !writable}>
+              {notificationsEnabled ? '关闭' : '开启'}
             </button>
             {!writable && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>当前环境不可写配置</span>}
           </div>

@@ -10,7 +10,7 @@
 - 右侧栏「Jenkins面板」页签，和「会话信息 / 任务」同属官方右侧栏；
 - 构建取消 / 强制终止（stop → term → kill）能力，面板「强制终止」走 `/kill`；
 - `jenkins_build_wait` 事件驱动等待（triggerId / 手动构建），支持超时和取消；
-- subagent 构建模式：`notify=false + analyze=false + wait`，主 agent 只收摘要；面板从触发记录反推子会话工作区。
+- subagent 构建模式：`mode=wait`（自动 notify=false + analyze=false）+ wait，主 agent 只收摘要；面板从父会话/触发记录反推子会话工作区。
 - 总览/任务/构建详情、日志、产物、工作空间；
 - 多连接、凭据服务、设置页/插件页连接配置；
 - 触发记录注册表（持久化、TTL、并发去重）；
@@ -26,7 +26,7 @@
 
 ```text
 lint / typecheck / test / build 通过
-474 tests
+485 tests
 ```
 
 ## P0 / P1（已完成）
@@ -44,40 +44,28 @@ lint / typecheck / test / build 通过
 ## 已完成（续）
 
 - subagent 构建模式与 wait；
-- trigger 的 `analyze` 独立开关。
+- trigger 的 `mode=async|wait|fire` 与 `analyze` 开关；
+- 通知离线 pending + 限次重试；
+- 面板 subagent 标识与 5s 刷新；
+- 参数入口脱敏。
 
 ## P2（未实现）
 
-### 1. 通知投递重试
-
-**只重发通知消息，绝不重跑构建。**
-
-- 使用 `triggerId` 幂等；
-- 有限次数 + 退避；
-- 失败状态 `failed` 可观测；
-- 禁止在重试路径调用 `jenkins_build_trigger` / `jenkins_build_retry`。
-
-### 2. Session 离线补投
-
-- 当前：`skipped` + 日志；
-- 目标：持久化 pending，session 下次活跃时补发；
-- 必须处理重复投递和重启恢复。
-
-### 3. 排队位置 / 原因通知
+### 1. 排队位置 / 原因通知
 
 - 当前 trigger 返回 `queueUrl`；
 - 可选：排队超过阈值后带队列位置/`why`；
 - 默认不频繁唤醒模型。
 
-### 4. 多构建批量策略
+### 2. 多构建批量策略
 
 - 当前 2 秒内完成合并；
 - 更长窗口/“等全部完成再通知”需要显式策略，不能默认等待全部，避免长构建阻塞。
 
-### 5. 通知配置 UI
+### 3. 通知配置 UI（部分完成）
 
-- `notifications.*` 目前只能改配置 YAML / 插件配置；
-- 目标：插件页/设置卡片暴露启用、成功、取消、开始阈值、debounce；
+- 插件页已暴露 `notifications.enabled` 开关；
+- 成功/取消/开始阈值/debounce 仍只能改配置 YAML；
 - 与 `analysis.enabled` 同源。
 
 ## 其他已知缺口
@@ -86,14 +74,15 @@ lint / typecheck / test / build 通过
 - **手动构建不跟踪**：只通知插件触发的记录；
 - **失败摘要不落通知**：只给 `failureStage`，日志由模型调用 `jenkins_build_log`；
 - **插件 host 日志无模型工具**：模型可读 Jenkins 构建日志，但读不到插件内部 host 日志；
-- **无真实端到端构建验证**：当前覆盖单测，尚未在真实 Jenkins 上跑完整通知链路。
+- **成功构建 E2E 已完成**（#5638）；失败构建 E2E 尚未覆盖；
+- **通知重试为固定 30s/5 次**，尚未做指数退避。
 
 ## 里程碑
 
 1. **M1（当前）**：右侧栏 UI、触发/通知闭环；
-2. **M2**：通知配置 UI + 真实构建 E2E；
-3. **M3**：通知投递重试 + 离线补投；
-4. **M4**：排队位置/原因与可观测性。
+2. **M2**：通知配置 UI；
+3. **M3**：排队位置/原因与可观测性；
+4. **M4**：失败构建 E2E、通知退避策略。
 
 ## 设计约束
 

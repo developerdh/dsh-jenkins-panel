@@ -7,7 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { buildListQuery, formatRecordTime, matchesFilter, overviewBranch, overviewJobPathVisible, overviewRecordLabel, overviewVersion, statusDotClass, workspaceFilterNotice } from '../overview-view.js'
+import { buildListQuery, formatRecordTime, isSubagentRecord, matchesFilter, overviewBranch, overviewJobPathVisible, overviewRecordLabel, overviewVersion, statusDotClass, workspaceFilterNotice } from '../overview-view.js'
 import type { TriggerStatus } from '../../api.js'
 
 describe('matchesFilter（状态过滤多选）', () => {
@@ -129,5 +129,14 @@ describe('overviewJobPathVisible（避免第二行重复）', () => {
 
   it('keeps a distinct folder path', () => {
     expect(overviewJobPathVisible({ connection: 'prod', jobName: 'folder/ai-dx' }, 'taichu-studio.ai-dx')).toBe(true)
+  })
+})
+
+
+describe('isSubagentRecord（面板子任务标识）', () => {
+  it('marks records whose session differs from the active session', () => {
+    expect(isSubagentRecord({ sessionId: 'child' }, 'parent')).toBe(true)
+    expect(isSubagentRecord({ sessionId: 'parent' }, 'parent')).toBe(false)
+    expect(isSubagentRecord({ sessionId: 'child' }, undefined)).toBe(false)
   })
 })

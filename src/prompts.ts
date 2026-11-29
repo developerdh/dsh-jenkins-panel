@@ -3,16 +3,19 @@ export const JENKINS_ASYNC_BUILD_PROMPT = [
   '## Jenkins 构建是异步的',
   '调用 jenkins_build_trigger 或 jenkins_build_retry 成功后，构建已在后台运行。',
   '不要 sleep、不要轮询、不要写 Python/Bash 等待脚本。',
-  'notify=true：立即结束当前 turn，等待插件回推开始/完成通知。',
-  'notify=false：调用 jenkins_build_wait 等待终态；等待由构建完成事件唤醒，不要结束本轮，也不要轮询状态。',
+  'mode=async（或 notify=true）：立即结束当前 turn，等待插件回推开始/完成通知。',
+  'mode=wait：调用 jenkins_build_wait 等待终态；不要结束本轮，也不要轮询状态。',
+  'mode=fire：fire-and-forget，不通知、不自动分析；可直接结束本轮。',
   '触发结果里的 queueUrl 可立即告知用户；不要为了拿构建号/链接轮询。',
 ].join('\n')
 
 /** trigger/retry 返回值里的下一步动作（模型可见的显式契约）。 */
 export const NEXT_ACTION_WAIT_NOTIFICATION = 'end_turn_and_wait_for_jenkins_notification'
 export const NEXT_ACTION_NO_NOTIFICATION = 'call_jenkins_build_wait'
+export const NEXT_ACTION_FIRE_AND_FORGET = 'end_turn_no_followup'
 
-export function triggerNotice(notify: boolean): string {
+export function triggerNotice(notify: boolean, fire = false): string {
+  if (fire) return '构建已触发；本次为 fire-and-forget，不发送通知也不自动分析，可直接结束本轮。'
   return notify
     ? '构建已异步触发。请立即结束本轮，不要 sleep/轮询；开始/完成通知会自动回推到当前会话。'
     : '构建已异步触发；本次未开启完成通知，请调用 jenkins_build_wait 等待终态，不要 sleep/轮询。'

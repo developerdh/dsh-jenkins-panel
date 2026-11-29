@@ -30,6 +30,7 @@ import { mkdir, open, readFile, rename } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 import type { JenkinsClient } from './client.js'
+import { redactParams } from './params.js'
 import type { BuildResult } from './types.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -73,6 +74,8 @@ export interface TriggerRecord {
   analyze?: boolean
   notification?: NotificationState
   notifiedAt?: number
+  /** 完成通知投递尝试次数（用于离线/失败重试上限） */
+  notificationAttempts?: number
   /** 排队超过阈值后的“构建已开始”通知状态 */
   startedNotification?: NotificationState
   startedNotifiedAt?: number
@@ -282,7 +285,8 @@ export class TriggerRegistry {
       displayName: input.displayName,
       queueId: input.queueId,
       buildNumber: input.buildNumber,
-      params: input.params,
+      // 注册表会落盘/被面板展示：从入口就脱敏，避免密码类参数进入持久化与通知。
+      params: redactParams(input.params),
       status: input.buildNumber ? 'running' : 'queued',
       triggeredAt: at,
       statusUpdatedAt: at,
@@ -559,6 +563,10 @@ export class TriggerRegistry {
         this.logger(`[dsh-jenkins-panel] 开始通知回调异常（${record.jobName}#${record.buildNumber ?? '?'}）：${err instanceof Error ? err.message : String(err)}`)
       }
     }
+    // 终态先广播：wait 不应被 wfapi 阶段查询阻塞；failureStage 未就绪时通知侧仍可后补。
+    if (prev !== next && isTerminalStatus(next)) {
+      this.settleWaiters(record.id, { kind: 'terminal', record })
+    }
     // 失败终态：取一次 wfapi 阶段，给完成通知补 failureStage（不拉日志）。
     if (next === 'fail' && prev !== 'fail' && typeof record.buildNumber === 'number' && record.buildNumber > 0) {
       try {
@@ -571,10 +579,6 @@ export class TriggerRegistry {
       } catch {
         // 阶段接口不可用（Freestyle/旧插件）：不阻断失败通知
       }
-    }
-    // 终态快照（含 failureStage）就绪后再广播：wait 的调用方拿到完整结果。
-    if (prev !== next && isTerminalStatus(next)) {
-      this.settleWaiters(record.id, { kind: 'terminal', record })
     }
     // 在途 → 终态：通知服务先看到完整快照；失败分析仍走独立回调。
     if (prev !== next && (next === 'ok' || next === 'fail' || next === 'aborted') && this.options.onBuildTerminal) {
@@ -606,11 +610,12 @@ export class TriggerRegistry {
   }
 
   /** 标记完成通知状态（通知服务在 pending/sent/skipped/failed 时调用）。 */
-  async markNotification(id: string, state: NotificationState, at = this.now().getTime()): Promise<boolean> {
+  async markNotification(id: string, state: NotificationState, at = this.now().getTime(), attempts?: number): Promise<boolean> {
     const record = this.records.find((r) => r.id === id)
     if (!record) return false
     record.notification = state
     record.notifiedAt = at
+    if (attempts !== undefined) record.notificationAttempts = attempts
     await this.save()
     return true
   }

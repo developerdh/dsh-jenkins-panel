@@ -37,7 +37,9 @@ export interface BuildNotifications {
   handleStarted(record: TriggerRecord): Promise<void>
   /** registry 的 onBuildTerminal 入口 */
   handle(record: TriggerRecord, previous: TriggerStatus, next: TriggerStatus): Promise<void>
-  /** 插件卸载：清 timer，pending 标记 skipped（不阻塞） */
+  /** 启动离线 pending 的定时重试 */
+  start(): void
+  /** 插件卸载：清 timer，保留 pending 供下次启动重试 */
   dispose(): void
 }
 
@@ -125,23 +127,35 @@ export function createBuildNotifications(options: BuildNotificationsOptions): Bu
   const pending = new Map<string, { records: TriggerRecord[]; timer?: ReturnType<typeof setTimeout> }>()
   const handled = new Set<string>()
   let disposed = false
+  let retryTimer: ReturnType<typeof setInterval> | undefined
+  let retrying = false
+  const MAX_ATTEMPTS = 5
+  const RETRY_INTERVAL_MS = 30_000
 
-  const markAll = async (records: readonly TriggerRecord[], state: 'skipped' | 'sent' | 'failed'): Promise<void> => {
+  const markAll = async (
+    records: readonly TriggerRecord[],
+    state: 'pending' | 'sent' | 'failed',
+    attempts?: number,
+  ): Promise<void> => {
     for (const record of records) {
       try {
-        await options.registry.markNotification(record.id, state)
+        await options.registry.markNotification(record.id, state, undefined, attempts)
       } catch (err) {
         logger(`[dsh-jenkins-panel] 通知状态写盘失败（${record.displayName}）：${String(err)}`)
       }
     }
   }
 
-  const flush = async (sessionId: string): Promise<void> => {
-    const batch = pending.get(sessionId)
-    if (batch === undefined) return
-    pending.delete(sessionId)
-    if (batch.timer !== undefined) clearTimeout(batch.timer)
-    if (batch.records.length === 0) return
+  const terminal = (record: TriggerRecord): boolean =>
+    record.status === 'ok' || record.status === 'fail' || record.status === 'aborted'
+
+  const kindEnabled = (record: TriggerRecord): boolean =>
+    record.status === 'ok'
+      ? options.onSuccess
+      : record.status === 'aborted' ? options.onAborted : options.onFailure
+
+  const deliver = async (sessionId: string, records: TriggerRecord[]): Promise<void> => {
+    if (records.length === 0) return
     const agent = (() => {
       try {
         return options.getAgent(sessionId)
@@ -150,25 +164,59 @@ export function createBuildNotifications(options: BuildNotificationsOptions): Bu
       }
     })()
     if (agent === undefined || typeof agent.followup !== 'function') {
-      logger(`[dsh-jenkins-panel] 会话不在线，跳过完成通知：sessionId=${sessionId}`)
-      await markAll(batch.records, 'skipped')
+      for (const record of records) {
+        const attempts = (record.notificationAttempts ?? 0) + 1
+        await markAll([record], attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', attempts)
+      }
+      logger(`[dsh-jenkins-panel] 会话不在线，保留待投递通知：sessionId=${sessionId}`)
       return
     }
-    const summary = batch.records.length === 1
-      ? `Jenkins 构建完成：${batch.records[0]!.displayName} ${batch.records[0]!.buildNumber != null ? `#${batch.records[0]!.buildNumber}` : ''}`.trim()
-      : `Jenkins 完成 ${batch.records.length} 个构建`
+    const summary = records.length === 1
+      ? `Jenkins 构建完成：${records[0]!.displayName} ${records[0]!.buildNumber != null ? `#${records[0]!.buildNumber}` : ''}`.trim()
+      : `Jenkins 完成 ${records.length} 个构建`
     const source: MessageSourceMap['jenkins-panel'] = {
       kind: 'jenkins-panel',
       form: 'notice',
       summary: summary.slice(0, 120),
     }
-    const content: ContentBlock[] = [{ type: 'text', text: buildCompletionPrompt(batch.records) }]
+    const content: ContentBlock[] = [{ type: 'text', text: buildCompletionPrompt(records) }]
     try {
       agent.followup(createUserMessage({ content, source }))
-      await markAll(batch.records, 'sent')
+      await markAll(records, 'sent')
     } catch (err) {
+      for (const record of records) {
+        const attempts = (record.notificationAttempts ?? 0) + 1
+        await markAll([record], attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', attempts)
+      }
       logger(`[dsh-jenkins-panel] 完成通知注入失败：${String(err)}`)
-      await markAll(batch.records, 'failed')
+    }
+  }
+
+  const flush = async (sessionId: string): Promise<void> => {
+    const batch = pending.get(sessionId)
+    if (batch === undefined) return
+    pending.delete(sessionId)
+    if (batch.timer !== undefined) clearTimeout(batch.timer)
+    await deliver(sessionId, batch.records)
+  }
+
+  const retryPending = async (): Promise<void> => {
+    if (disposed || retrying) return
+    retrying = true
+    try {
+      const queued = new Set<string>()
+      for (const batch of pending.values()) for (const record of batch.records) queued.add(record.id)
+      const bySession = new Map<string, TriggerRecord[]>()
+      for (const record of options.registry.all) {
+        if (record.notify !== true || record.notification !== 'pending' || queued.has(record.id)) continue
+        if (!terminal(record) || !kindEnabled(record)) continue
+        const group = bySession.get(record.sessionId) ?? []
+        group.push(record)
+        bySession.set(record.sessionId, group)
+      }
+      for (const [sessionId, records] of bySession) await deliver(sessionId, records)
+    } finally {
+      retrying = false
     }
   }
 
@@ -219,7 +267,7 @@ export function createBuildNotifications(options: BuildNotificationsOptions): Bu
       if (record.sessionId === '' || handled.has(record.id)) return
       handled.add(record.id)
       // pending 先落盘，防止同一 terminal 流转被重复处理；真正发送后再改 sent。
-      await options.registry.markNotification(record.id, 'pending')
+      await options.registry.markNotification(record.id, 'pending', undefined, record.notificationAttempts ?? 0)
       const batch = pending.get(record.sessionId) ?? { records: [] }
       batch.records.push(record)
       if (batch.timer === undefined) {
@@ -229,11 +277,19 @@ export function createBuildNotifications(options: BuildNotificationsOptions): Bu
       pending.set(record.sessionId, batch)
     },
 
+    start(): void {
+      if (disposed || retryTimer !== undefined) return
+      retryTimer = setInterval(() => { void retryPending() }, RETRY_INTERVAL_MS)
+      retryTimer.unref?.()
+      void retryPending()
+    },
+
     dispose(): void {
       disposed = true
+      if (retryTimer !== undefined) clearInterval(retryTimer)
+      retryTimer = undefined
       for (const [sessionId, batch] of pending) {
         if (batch.timer !== undefined) clearTimeout(batch.timer)
-        void markAll(batch.records, 'skipped')
         pending.delete(sessionId)
       }
     },

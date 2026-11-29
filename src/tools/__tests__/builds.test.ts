@@ -67,6 +67,40 @@ describe('jenkins_build_trigger', () => {
     })
   })
 
+  it('mode=wait forces notify=false and analyze=false', async () => {
+    const { bed, byName } = tools()
+    bed.client.getAllJobsRecursive = vi.fn(async () => JOBS)
+    bed.client.getJobParams = vi.fn(async () => [])
+    bed.client.triggerBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/44/' }))
+    const value = await runTool(byName.get('jenkins_build_trigger')!, {
+      jobName: 'project/deploy',
+      mode: 'wait',
+      notify: true,
+      analyze: true,
+    }) as Record<string, unknown>
+    expect(value).toMatchObject({
+      mode: 'wait',
+      notify: false,
+      nextAction: 'call_jenkins_build_wait',
+      notice: expect.stringContaining('jenkins_build_wait'),
+    })
+    expect(bed.recordTrigger).toHaveBeenCalledWith(expect.objectContaining({ notify: false, analyze: false }))
+  })
+
+  it('mode=fire is fire-and-forget with no followup', async () => {
+    const { bed, byName } = tools()
+    bed.client.getAllJobsRecursive = vi.fn(async () => JOBS)
+    bed.client.getJobParams = vi.fn(async () => [])
+    bed.client.triggerBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/45/' }))
+    const value = await runTool(byName.get('jenkins_build_trigger')!, { jobName: 'project/deploy', mode: 'fire' }) as Record<string, unknown>
+    expect(value).toMatchObject({
+      mode: 'fire',
+      notify: false,
+      nextAction: 'end_turn_no_followup',
+    })
+    expect(bed.recordTrigger).toHaveBeenCalledWith(expect.objectContaining({ notify: false, analyze: false }))
+  })
+
   it('returns lossless JSON when not waiting (no undefined fields)', async () => {
     const { bed, byName } = tools()
     bed.client.getAllJobsRecursive = vi.fn(async () => JOBS)

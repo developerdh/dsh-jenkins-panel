@@ -204,6 +204,17 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
       return undefined
     }
   }
+  const getParentSessionId = async (sessionId: string): Promise<string | undefined> => {
+    try {
+      const session = ctx.sessions.get(sessionId as never) as
+        | { parentSession?: string; header?: { parentSession?: string } }
+        | undefined
+      const parent = session?.parentSession ?? session?.header?.parentSession
+      return typeof parent === 'string' && parent !== '' ? parent : undefined
+    } catch {
+      return undefined
+    }
+  }
   const workspaceRegistry = (ctx as unknown as {
     workspaceRegistry?: WorkspaceRegistryLike & {
       get: (id: string) => { title: string } | undefined
@@ -216,7 +227,7 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
    * 返回 undefined，由调用方如实呈现（路由置 workspaceResolved=false，不再静默放宽为"全部"）。
    */
   const resolveWorkspaceId = (sessionId: string): Promise<string | undefined> =>
-    resolveWorkspaceIdOfSession(sessionId, { getSessionCwd, workspaceRegistry })
+    resolveWorkspaceIdOfSession(sessionId, { getSessionCwd, workspaceRegistry, getParentSessionId })
   const workspaceNameOf = (workspaceId: string | undefined, fallback?: string): string | undefined => {
     if (!workspaceId) return undefined
     try {
@@ -274,6 +285,7 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
   // ⑦ 轮询（在途记录状态流转）+ 每日 sweep；卸载时释放定时器
   ctx.effect(() => {
     triggerRegistry.start()
+    notifierRef.current?.start()
     return () => {
       notifierRef.current?.dispose()
       triggerRegistry.dispose()

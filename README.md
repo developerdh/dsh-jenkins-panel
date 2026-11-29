@@ -59,15 +59,15 @@ npm install github:developerdh/dsh-jenkins-panel
 
 ## 触发与通知行为
 
-- 触发工具**恒不等待**，返回 `nextAction=end_turn_and_wait_for_jenkins_notification` 和 `notice`，模型应直接结束当前 turn；
+- 触发工具支持 `mode=async|wait|fire`；`wait` 自动关闭 notify/analyze 并返回 `nextAction=call_jenkins_build_wait`；
 - 某个 agent 首次调用 Jenkins 触发/重试后，插件才给**该 agent** 注册 `Jenkins 构建是异步的` 系统提示；不会给所有会话增加固定上下文；
 - 普通构建只发一条完成通知；
 - 排队超过 `startedThresholdMs`（默认 30s）才补一条「构建已开始」通知；
 - 失败默认由 `analysis` 任务书处理：模型只读查日志，给出「建议重试 / 不建议重试」；**只有用户明确要求才执行 retry，不自动连续重试**；
 - 通知只回触发它的 DSH Session，不发飞书群；
-- 会话离线时跳过并记日志；
+- 会话离线时保留 pending，后台每 30 秒重试，最多 5 次；
 - Jenkins 卡住的步骤：先 `/stop`，无效时面板「强制终止」走 `/kill`；
-- 通知发送失败重试、离线补投、排队位置通知尚未实现，见 [开发计划](./docs/development-plan.md)。
+- 通知投递失败/离线 pending 已支持限次重试；排队位置通知、通知细项配置（成功/失败/开始阈值）尚未实现，见 [开发计划](./docs/development-plan.md)。
 
 ## 取消构建
 
@@ -92,7 +92,7 @@ Jenkins 的取消不是“立即终止”，分三层：
 ```text
 主 agent
   → subagent
-      → jenkins_build_trigger(notify=false, analyze=false)
+      → jenkins_build_trigger(mode=wait)
       → jenkins_build_wait(triggerId)
       → 失败时 jenkins_build_log
       → 返回摘要
@@ -100,9 +100,10 @@ Jenkins 的取消不是“立即终止”，分三层：
 ```
 
 - subagent 在 `wait` 期间不会提前结束，主 agent 不会提前收到“子任务完成”；
-- 面板会从触发记录反推 subagent 会话的工作区，避免子会话显示“未归属工作区 / 全部工作区”；
+- 面板会优先从 subagent 的父会话解析工作区，失败时再从触发记录反推，避免子会话显示“未归属工作区 / 全部工作区”；
+- 总览对非当前会话触发的记录显示「子任务」标识；
 - 构建完成时由 registry 终态事件立即唤醒 wait；
-- 该模式不再发构建完成通知，也关闭失败自动分析，避免重复唤醒；
+- `mode=wait` 自动关闭完成通知与失败自动分析，避免重复唤醒；
 - 默认最多等 30 分钟，超时返回 `timeout`，可再次 wait。
 
 ## 本地开发
@@ -120,7 +121,7 @@ pnpm typecheck  # tsc 双 tsconfig
 ## 开发计划与已知边界
 
 - [开发计划](./docs/development-plan.md)
-- 已知缺口：通知投递重试、离线补投、排队位置通知、通知配置 UI、Jenkins CSRF crumb、手动构建跟踪。
+- 已知缺口：排队位置通知、通知细项配置、Jenkins CSRF crumb、手动构建跟踪、失败构建 E2E。
 - 通知投递重试只重发消息，绝不重跑构建。
 
 ## 商标与归属

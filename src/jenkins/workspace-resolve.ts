@@ -33,6 +33,8 @@ export interface WorkspaceResolutionLookups {
   getSessionCwd: (sessionId: string) => Promise<string | undefined>
   /** 工作区注册表（缺省/未接线 → 只可能返回 undefined） */
   workspaceRegistry?: WorkspaceRegistryLike
+  /** 会话 id → 父会话 id（subagent 场景；缺省/解析不到则停止上溯） */
+  getParentSessionId?: (sessionId: string) => Promise<string | undefined>
 }
 
 /**
@@ -66,7 +68,39 @@ export async function resolveWorkspaceIdOfSession(
       if (workspace.sessionIds?.includes(id)) return workspace.id
     }
   } catch {
-    // 解析失败 → undefined（由调用方如实呈现）
+    // 解析失败 → 继续尝试父会话
+  }
+
+  // ③ subagent 兜底：子会话通常不进入 workspace.sessionIds；沿 parentSession 上溯。
+  // 只依赖会话头，不需要子会话自己归属 workspace。
+  const seen = new Set<string>([id])
+  let cursor = id
+  for (let depth = 0; depth < 8; depth += 1) {
+    let parent: string | undefined
+    try {
+      parent = await lookups.getParentSessionId?.(cursor)
+    } catch {
+      parent = undefined
+    }
+    if (parent === undefined || parent === '' || seen.has(parent)) break
+    seen.add(parent)
+    cursor = parent
+    try {
+      const cwd = await lookups.getSessionCwd(parent)
+      if (cwd) {
+        const workspace = await registry?.resolveByPath(cwd)
+        if (workspace?.id) return workspace.id
+      }
+    } catch {
+      // 继续父链/索引
+    }
+    try {
+      for (const workspace of registry?.list?.() ?? []) {
+        if (workspace.sessionIds?.includes(parent)) return workspace.id
+      }
+    } catch {
+      // 继续父链
+    }
   }
   return undefined
 }

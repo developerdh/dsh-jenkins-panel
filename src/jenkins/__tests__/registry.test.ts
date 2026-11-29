@@ -105,6 +105,13 @@ describe('recordTrigger 与持久化', () => {
     expect(persisted[0].id).toBe(record.id)
   })
 
+  it('redacts secret-like params before persisting', async () => {
+    const registry = await createTriggerRegistry(makeOptions())
+    await registry.recordTrigger(recordInput({ params: { BRANCH: 'main', TOKEN: 'secret', PASSWORD: 'p' } }))
+    const persisted = (await diskRecords())[0]
+    expect(persisted.params).toEqual({ BRANCH: 'main', TOKEN: '***', PASSWORD: '***' })
+  })
+
   it('starts as running when buildNumber is known; reload sees persisted records', async () => {
     const registry = await createTriggerRegistry(makeOptions())
     await registry.recordTrigger(recordInput({ buildNumber: 7 }))
@@ -432,6 +439,22 @@ describe('jenkins_build_wait 的终态等待', () => {
       kind: 'terminal',
       record: expect.objectContaining({ status: 'ok', rawResult: 'SUCCESS', durationMs: 1000 }),
     })
+  })
+
+  it('终态先唤醒 wait，不被 failureStage 查询阻塞', async () => {
+    let resolveStages: ((value: unknown) => void) | undefined
+    const stages = new Promise((resolve) => { resolveStages = resolve })
+    const client = fakeClient({
+      getBuildStatus: vi.fn(async () => build({ building: false, result: 'FAILURE' })),
+      getBuildStages: vi.fn(async () => stages as never),
+    })
+    const registry = await createTriggerRegistry(makeOptions({ getClient: async () => client }))
+    const record = await registry.recordTrigger(recordInput({ buildNumber: 8 }))
+    const waiting = registry.waitForTerminal(record.id, { timeoutMs: 5_000 })
+    const polling = registry.pollOnce()
+    await expect(waiting).resolves.toMatchObject({ kind: 'terminal', record: expect.objectContaining({ status: 'fail' }) })
+    resolveStages?.([])
+    await polling
   })
 
   it('timeout 和 abort 只结束等待，不改变记录', async () => {

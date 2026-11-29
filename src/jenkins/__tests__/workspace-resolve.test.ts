@@ -53,6 +53,19 @@ describe('resolveWorkspaceIdOfSession（P0-a：重启后仍可解析）', () => 
     expect(id).toBe('ws-y')
   })
 
+  it('③ subagent：子会话解析不到时沿 parentSession 上溯父工作区', async () => {
+    const registry = {
+      resolveByPath: vi.fn(async (path: string) => path === 'D:/parent' ? { id: 'ws-parent' } : undefined),
+      list: vi.fn(() => [{ id: 'ws-parent', sessionIds: ['session-parent'] }]),
+    }
+    const id = await resolveWorkspaceIdOfSession('session-child', {
+      getSessionCwd: async (sessionId) => sessionId === 'session-parent' ? 'D:/parent' : undefined,
+      getParentSessionId: async (sessionId) => sessionId === 'session-child' ? 'session-parent' : undefined,
+      workspaceRegistry: registry,
+    })
+    expect(id).toBe('ws-parent')
+  })
+
   it('两级都不命中 → undefined（由调用方如实呈现，绝不静默放宽语义）', async () => {
     const id = await resolveWorkspaceIdOfSession('session-3', {
       getSessionCwd: async () => 'D:/nowhere',

@@ -365,7 +365,7 @@ export interface TriggerCounts {
   aborted: number
 }
 
-/** triggered.list 返回（分页 + 状态过滤，跨连接混合，按 sessionId 隔离） */
+/** triggered.list 返回（分页 + 状态过滤，跨连接混合，按工作区过滤） */
 export interface TriggeredListResult {
   records: TriggerRecord[]
   /** 状态过滤后的总数（分页前；「加载更多 x/total」用） */

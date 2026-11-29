@@ -29,7 +29,7 @@ function record(overrides: Partial<TriggerRecord> = {}): TriggerRecord {
 function setup(overrides: Partial<Parameters<typeof createBuildNotifications>[0]> = {}) {
   const markNotification = vi.fn(async () => true)
   const markStartedNotification = vi.fn(async () => true)
-  const registry = { markNotification, markStartedNotification } as unknown as TriggerRegistry
+  const registry = { markNotification, markStartedNotification, all: [] } as unknown as TriggerRegistry
   const followup = vi.fn()
   const getAgent = vi.fn(() => ({ followup }))
   const notifier = createBuildNotifications({
@@ -57,8 +57,8 @@ describe('构建完成通知', () => {
     await notifier.handle(record(), 'running', 'ok')
     await vi.advanceTimersByTimeAsync(11)
     expect(followup).toHaveBeenCalledTimes(1)
-    expect(markNotification).toHaveBeenNthCalledWith(1, 'r1', 'pending')
-    expect(markNotification).toHaveBeenNthCalledWith(2, 'r1', 'sent')
+    expect(markNotification).toHaveBeenNthCalledWith(1, 'r1', 'pending', undefined, 0)
+    expect(markNotification).toHaveBeenNthCalledWith(2, 'r1', 'sent', undefined, undefined)
     const message = followup.mock.calls[0]![0] as { content: Array<{ text: string }> }
     expect(message.content[0]!.text).toContain('taichu-web-new.ai-dx')
     expect(message.content[0]!.text).toContain('分支 dev')
@@ -76,12 +76,12 @@ describe('构建完成通知', () => {
     expect(text).toContain('#5490')
   })
 
-  it('会话离线时标记 skipped，不注入', async () => {
+  it('会话离线时保留 pending 并记录投递次数，不注入', async () => {
     const { notifier, markNotification, followup } = setup({ getAgent: () => undefined })
     await notifier.handle(record(), 'running', 'ok')
     await vi.advanceTimersByTimeAsync(11)
     expect(followup).not.toHaveBeenCalled()
-    expect(markNotification).toHaveBeenCalledWith('r1', 'skipped')
+    expect(markNotification).toHaveBeenCalledWith('r1', 'pending', undefined, 1)
   })
 
   it('notify=false 或失败默认关闭时不通知', async () => {
@@ -143,5 +143,41 @@ describe('开始通知文案', () => {
     expect(text).toContain('triggerId: r1')
     expect(text).toContain('#5489')
     expect(text).toContain('不是要求轮询')
+  })
+})
+
+
+describe('通知离线 pending 重试', () => {
+  it('离线保留 pending，上线后由 start 的重试定时器补投，且不触发构建', async () => {
+    const markNotification = vi.fn(async () => true)
+    const recordValue = record({ id: 'pending-1', notification: 'pending', notificationAttempts: 0 })
+    const registry = {
+      markNotification,
+      all: [recordValue],
+    } as unknown as TriggerRegistry
+    let online = false
+    const followup = vi.fn()
+    const notifier = createBuildNotifications({
+      enabled: true,
+      onSuccess: true,
+      onFailure: false,
+      onAborted: false,
+      onStarted: false,
+      startedThresholdMs: 30_000,
+      debounceMs: 10,
+      registry,
+      getAgent: () => online ? { followup } : undefined,
+      logger: () => {},
+    })
+    notifier.start()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(followup).not.toHaveBeenCalled()
+    expect(markNotification).toHaveBeenLastCalledWith('pending-1', 'pending', undefined, 1)
+
+    online = true
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(followup).toHaveBeenCalledTimes(1)
+    expect(markNotification).toHaveBeenLastCalledWith('pending-1', 'sent', undefined, undefined)
+    notifier.dispose()
   })
 })

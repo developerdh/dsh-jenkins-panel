@@ -20,7 +20,7 @@ import {
   ROW_CONFIG_SLOT,
   pageModeOf,
 } from '../plugin-page-config.js'
-import { analysisEnabledOf, sectionSetOp, settingsOfSection, summaryTextOf } from '../settings-card.js'
+import { analysisEnabledOf, notificationsEnabledOf, sectionSetOp, settingsOfSection, summaryTextOf } from '../settings-card.js'
 
 describe('pageModeOf（page 渲染模式归约）', () => {
   it('非 page 视图 → summary（含 undefined/null props）', () => {
@@ -101,6 +101,15 @@ describe('analysisEnabledOf（缺省 true 与 host Schema 默认一致）', () =
   })
 })
 
+describe('notificationsEnabledOf（缺省 true 与 host Schema 默认一致）', () => {
+  it('缺省/非对象/非布尔 → true；显式 false → false', () => {
+    expect(notificationsEnabledOf(undefined)).toBe(true)
+    expect(notificationsEnabledOf({})).toBe(true)
+    expect(notificationsEnabledOf({ notifications: { enabled: false } })).toBe(false)
+    expect(notificationsEnabledOf({ notifications: { enabled: 'no' } })).toBe(true)
+  })
+})
+
 describe('sectionSetOp（整段根 set：保留未编辑字段）', () => {
   it('op 形状：set + 空 path（section 根）', () => {
     const op = sectionSetOp(undefined, { defaultConnection: 'a', connections: [], analysisEnabled: true })
@@ -133,6 +142,13 @@ describe('sectionSetOp（整段根 set：保留未编辑字段）', () => {
   it('section 缺席时以空对象为底（analysis 只含 enabled）', () => {
     const op = sectionSetOp(undefined, { defaultConnection: '', connections: [], analysisEnabled: true })
     expect(op.value).toEqual({ defaultConnection: '', connections: [], analysis: { enabled: true } })
+  })
+
+  it('显式 notificationsEnabled 时保留 notifications 其他字段并更新 enabled', () => {
+    const op = sectionSetOp({ notifications: { enabled: true, debounceMs: 2_000 } }, {
+      defaultConnection: '', connections: [], analysisEnabled: true, notificationsEnabled: false,
+    })
+    expect(op.value.notifications).toEqual({ enabled: false, debounceMs: 2_000 })
   })
 })
 
