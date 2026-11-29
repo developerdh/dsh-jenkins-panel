@@ -52,6 +52,14 @@ export interface BuildDetailEntry {
   params?: Record<string, unknown>
   /** 总览触发记录 id（仅总览记录行带入；「记录失效」时可一键删除该记录） */
   recordId?: string
+  /** 触发该构建的 DSH 会话 id（总览记录行带入） */
+  triggerSessionId?: string
+  /** subagent 的直接父会话 id */
+  parentSessionId?: string
+  /** 触发执行者 */
+  agent?: 'main' | 'subagent'
+  /** 记录来源 */
+  source?: 'conversation' | 'external'
 }
 
 export interface BuildDetailViewProps {
@@ -590,6 +598,28 @@ export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDel
             )}
           </div>
         </div>
+        {(entry.triggerSessionId || entry.source === 'external') && (
+          <div className="jenkins_detailOrigin" data-dsh-jenkins-panel-origin="">
+            <div className="jenkins_originRow">
+              <span className="jenkins_originKey">触发来源</span>
+              <span className="jenkins_originValue">
+                {entry.source === 'external' ? '外部构建' : entry.agent === 'subagent' ? '子任务' : '主会话'}
+              </span>
+            </div>
+            {entry.triggerSessionId && (
+              <div className="jenkins_originRow">
+                <span className="jenkins_originKey">会话 ID</span>
+                <code className="jenkins_originValue jenkins_originId">{entry.triggerSessionId}</code>
+              </div>
+            )}
+            {entry.parentSessionId && (
+              <div className="jenkins_originRow">
+                <span className="jenkins_originKey">父会话 ID</span>
+                <code className="jenkins_originValue jenkins_originId">{entry.parentSessionId}</code>
+              </div>
+            )}
+          </div>
+        )}
         {paramList.length > 0 && (
           <div className="jenkins_params">
             <div className="jenkins_paramsTitle">构建参数</div>

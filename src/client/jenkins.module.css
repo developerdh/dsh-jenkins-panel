@@ -1341,9 +1341,46 @@ body[data-ds-dark-theme] {
 
 .jenkins_sessionTag {
   flex: none;
+  margin-left: auto;
   color: var(--dsw-text-3);
   font-size: 10px;
   white-space: nowrap;
+}
+
+.jenkins_detailOrigin {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 7px;
+  padding: 7px 9px;
+  border: 1px solid var(--dsh-border);
+  border-radius: 7px;
+  background: var(--dsh-bg-subtle, transparent);
+  font-size: 11px;
+}
+
+.jenkins_originRow {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.jenkins_originKey {
+  flex: none;
+  color: var(--dsh-text-3);
+}
+
+.jenkins_originValue {
+  color: var(--dsh-text);
+  min-width: 0;
+}
+
+.jenkins_originId {
+  font-family: var(--dsh-font-mono, monospace);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .jenkins_queueWhy {

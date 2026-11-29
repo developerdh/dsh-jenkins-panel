@@ -492,6 +492,10 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
                   params: r.params,
                   // 记录 id 带入详情：构建已被 Jenkins 过期清理时可就地删除这条失效记录
                   recordId: r.id,
+                  triggerSessionId: r.sessionId,
+                  parentSessionId: r.parentSessionId,
+                  agent: r.agent,
+                  source: r.source,
                 })
                 reload() // 打开构建详情强制刷新一次
               }}
@@ -520,12 +524,6 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
                     {r.connection}
                   </span>
                   <VersionChip record={r} />
-                  <span
-                    className="jenkins_sessionTag"
-                    title={`sessionId: ${r.sessionId}${r.parentSessionId ? `\nparentSessionId: ${r.parentSessionId}` : ''}`}
-                  >
-                    {sessionSourceLabel(r)}
-                  </span>
                   {r.workspaceName && (
                     <span className="jenkins_wsTag" title={r.workspaceName}>{r.workspaceName}</span>
                   )}
@@ -540,6 +538,12 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
                   {r.status === 'queued' && r.queueWhy && (
                     <span className="jenkins_queueWhy" title={r.queueWhy}>排队：{r.queueWhy}</span>
                   )}
+                  <span
+                    className="jenkins_sessionTag"
+                    title={`sessionId: ${r.sessionId}${r.parentSessionId ? `\nparentSessionId: ${r.parentSessionId}` : ''}`}
+                  >
+                    {sessionSourceLabel(r)}
+                  </span>
                 </span>
               </span>
             </div>
