@@ -300,6 +300,19 @@ export class TriggerRegistry {
     return record
   }
 
+  /**
+   * 从已有触发记录反推会话所属工作区。
+   * subagent 的 Session 往往不在 workspaceRegistry.sessionIds 里（子会话未持久归入工作区），
+   * 但它在触发时已经把 workspaceId 写进记录；面板打开子会话时用这个兜底，避免
+   * 「本会话未归属任何工作区」导致总览退化为全部工作区。
+   */
+  workspaceIdOfSession(sessionId: string): string | undefined {
+    const records = this.records
+      .filter((r) => r.sessionId === sessionId && r.workspaceId !== undefined && r.workspaceId !== UNKNOWN_WORKSPACE_ID)
+      .sort((a, b) => b.triggeredAt - a.triggeredAt)
+    return records[0]?.workspaceId
+  }
+
   /** triggered.list：按 工作区/连接/会话（可选）+ 状态 过滤 + 分页；counts 恒为「基础作用域」分布（不受 status 影响） */
   list(query: TriggerListQuery = {}): TriggerListResult {
     let scoped = this.records

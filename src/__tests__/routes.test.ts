@@ -84,7 +84,7 @@ interface Bed {
   deps: JenkinsRoutesDeps
   client: JenkinsClient
   getClient: ReturnType<typeof vi.fn>
-  triggerRegistry: { list: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn>; refreshNow: ReturnType<typeof vi.fn> }
+  triggerRegistry: { list: ReturnType<typeof vi.fn>; delete: ReturnType<typeof vi.fn>; refreshNow: ReturnType<typeof vi.fn>; workspaceIdOfSession: ReturnType<typeof vi.fn> }
   route: WebRoute
 }
 
@@ -95,6 +95,7 @@ function createBed(overrides?: Partial<JenkinsRoutesDeps>): Bed {
     list: vi.fn(() => ({ records: [], total: 0, counts: { all: 0, queued: 0, running: 0, ok: 0, fail: 0, aborted: 0 } })),
     delete: vi.fn(async () => 1),
     refreshNow: vi.fn(async () => {}),
+    workspaceIdOfSession: vi.fn(() => undefined),
   }
   const listConnections = vi.fn(async () => [{ name: 'prod', isDefault: true, hasToken: true }])
   const ctx = {
@@ -193,6 +194,15 @@ describe('triggered.*（总览，跨连接混合）', () => {
     expect(value.workspaceResolved).toBe(false) // ← 关键：不再谎报"已按当前工作区过滤"
     expect(value.total).toBe(1) // 记录仍返回（保住可见性），但已被显式标注
     expect(value.records).toHaveLength(1)
+  })
+
+  it('subagent session 解析不到时用触发记录反推工作区，避免退化为全部工作区', async () => {
+    const bed = createBed({ resolveWorkspaceId: async () => undefined })
+    bed.triggerRegistry.workspaceIdOfSession.mockReturnValue('ws-subagent')
+    const res = await invoke(bed.route, 'POST', '/jenkins/api/triggered.list', { sessionId: 'sub-1', workspace: 'current' })
+    expect(bed.triggerRegistry.workspaceIdOfSession).toHaveBeenCalledWith('sub-1')
+    expect(bed.triggerRegistry.list).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-subagent' }))
+    expect((res.payload as { value: { workspaceResolved: boolean } }).value.workspaceResolved).toBe(true)
   })
 
   it('P0-b：current 解析成功 / all → workspaceResolved=true，且解析结果下传过滤', async () => {

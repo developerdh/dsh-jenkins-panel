@@ -454,6 +454,16 @@ describe('jenkins_build_wait 的终态等待', () => {
     }
   })
 
+  it('workspaceIdOfSession 用最新非未知记录反推 subagent 工作区', async () => {
+    const registry = await createTriggerRegistry(makeOptions())
+    now = new Date('2026-08-27T00:00:01.000Z')
+    await registry.recordTrigger(recordInput({ sessionId: 'sub-1', workspaceId: UNKNOWN_WORKSPACE_ID }))
+    now = new Date('2026-08-27T00:00:02.000Z')
+    await registry.recordTrigger(recordInput({ sessionId: 'sub-1', workspaceId: 'ws-parent' }))
+    expect(registry.workspaceIdOfSession('sub-1')).toBe('ws-parent')
+    expect(registry.workspaceIdOfSession('missing')).toBeUndefined()
+  })
+
   it('missing id 返回 not_found；delete 唤醒等待者', async () => {
     const registry = await createTriggerRegistry(makeOptions())
     await expect(registry.waitForTerminal('missing', { timeoutMs: 10 })).resolves.toEqual({ kind: 'not_found' })

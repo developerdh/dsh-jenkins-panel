@@ -119,8 +119,17 @@ function dispatch(method: string, body: RouteBody, deps: JenkinsRoutesDeps): Pro
         wantsCurrent && sessionId && deps.resolveWorkspaceId
           ? deps.resolveWorkspaceId(sessionId)
           : Promise.resolve(undefined)
-      return resolveWs.then(async (workspaceId) => {
+      return resolveWs.then(async (resolvedWorkspaceId) => {
         if (forceRefresh) await deps.triggerRegistry.refreshNow()
+        // subagent: session 不在 workspaceRegistry.sessionIds，但触发记录里已有 workspaceId；
+        // 用记录反推，避免面板在子会话里退化成「全部工作区」。
+        const inferredWorkspaceId = wantsCurrent && sessionId !== undefined
+          ? (deps.triggerRegistry as { workspaceIdOfSession?: (id: string) => string | undefined })
+              .workspaceIdOfSession?.(sessionId)
+          : undefined
+        const workspaceId = wantsCurrent
+          ? resolvedWorkspaceId ?? inferredWorkspaceId
+          : resolvedWorkspaceId
         const status = Array.isArray(body.status) ? (body.status as TriggerStatus[]) : undefined
         const result = deps.triggerRegistry.list({
           workspaceId,
