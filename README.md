@@ -79,6 +79,8 @@ Jenkins 的取消不是“立即终止”，分三层：
 | 强制终止（工具） | `POST .../term` | 强制终止当前运行步骤，仍可能留下等待清理的 Pipeline |
 | 强制终止（面板） | `POST .../kill` | 硬杀整条 Pipeline；最有效，也最彻底，请确认后再用 |
 
+POST 遇 403 时会自动尝试 Jenkins CSRF crumb 并以同一 session cookie 重试一次。
+
 - 面板运行中会同时显示「取消」和「强制终止」；
 - 「取消」走 `/stop`，提示“若 30 秒后仍在运行，可强制终止”；
 - 「强制终止」走 `/kill`，用于 `/stop` 后仍卡住的构建；
@@ -121,7 +123,7 @@ pnpm typecheck  # tsc 双 tsconfig
 ## 开发计划与已知边界
 
 - [开发计划](./docs/development-plan.md)
-- 已知缺口：Jenkins CSRF crumb、手动构建跟踪。
+- 已知缺口：手动构建跟踪。
 - 通知投递重试只重发消息，绝不重跑构建。
 
 ## 商标与归属

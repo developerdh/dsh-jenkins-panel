@@ -14,7 +14,7 @@ import { JenkinsApiError, JenkinsClient, mapError } from '../client.js'
 
 const U = 'https://jenkins.example.com'
 
-type Handler = (config: AxiosRequestConfig) => { status?: number; data?: unknown; headers?: Record<string, string> } | Error
+type Handler = (config: AxiosRequestConfig) => { status?: number; data?: unknown; headers?: Record<string, string | string[]> } | Error
 
 function makeAdapter(handler: Handler): AxiosAdapter {
   return async (config) => {
@@ -243,6 +243,33 @@ describe('Build 系列', () => {
     expect(seen[3].url).toBe('/job/job/5/kill')
     await client.deleteBuild('job', 5)
     expect(seen[4].url).toBe('/job/job/5/doDelete')
+  })
+})
+
+describe('CSRF crumb', () => {
+  it('retries a 403 POST once with crumb and session cookie', async () => {
+    let stopCalls = 0
+    let retryHeaders: AxiosHeaders | undefined
+    const client = createClient((cfg) => {
+      if (cfg.url === '/crumbIssuer/api/json') {
+        return {
+          data: { crumb: 'crumb-1', crumbRequestField: 'Jenkins-Crumb' },
+          headers: { 'set-cookie': ['JSESSIONID=session-1; Path=/; HttpOnly'] },
+        }
+      }
+      if (cfg.url === '/job/job/5/stop') {
+        stopCalls += 1
+        const headers = cfg.headers as AxiosHeaders
+        if (headers.get('Jenkins-Crumb') !== 'crumb-1') throw httpError(403, cfg)
+        expect(headers.get('Cookie')).toContain('JSESSIONID=session-1')
+        retryHeaders = headers
+        return { status: 200, data: {} }
+      }
+      return { status: 404, data: {} }
+    })
+    await client.cancelBuild('job', 5)
+    expect(stopCalls).toBe(2)
+    expect(retryHeaders?.get('Jenkins-Crumb')).toBe('crumb-1')
   })
 })
 

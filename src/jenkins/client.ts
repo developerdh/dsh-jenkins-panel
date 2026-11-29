@@ -16,7 +16,7 @@
  * - build_history 用 tree 范围 `builds[...]{0,cap}` + 客户端状态过滤（§4 `{start=0}` 语焉不详）；
  * - Jenkins CSRF crumb 未处理（已知缺口：开启 CSRF 时 POST 可能 403，留待 HOST-M1-09/FIN-M3-02）。
  */
-import axios, { type AxiosAdapter, type AxiosInstance, type AxiosRequestConfig } from 'axios'
+import axios, { AxiosHeaders, type AxiosAdapter, type AxiosInstance, type AxiosRequestConfig } from 'axios'
 import type { Readable } from 'node:stream'
 
 import type {
@@ -164,6 +164,10 @@ export function mapError(err: unknown, context?: string): JenkinsApiError {
 export class JenkinsClient {
   private readonly http: AxiosInstance
   private readonly url: string
+  /** Jenkins session cookies（仅 CSRF crumb 场景需要；按 client 隔离） */
+  private readonly cookies = new Map<string, string>()
+  /** 懒加载的 CSRF crumb；403 时刷新 */
+  private crumb?: { field: string; value: string }
 
   constructor(options: JenkinsClientOptions) {
     const baseUrl = options.url.replace(/\/+$/, '')
@@ -179,6 +183,53 @@ export class JenkinsClient {
       headers: { Authorization: auth },
       adapter: options.adapter,
     })
+    this.http.interceptors.request.use((config) => {
+      const cookie = [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; ')
+      if (cookie !== '') {
+        config.headers = AxiosHeaders.from(config.headers)
+        config.headers.set('Cookie', cookie)
+      }
+      return config
+    })
+    this.http.interceptors.response.use(
+      (response) => {
+        this.captureCookies(response.headers)
+        return response
+      },
+      (error) => {
+        this.captureCookies(error?.response?.headers)
+        return Promise.reject(error)
+      },
+    )
+  }
+
+  /** 记录 Jenkins Set-Cookie（session）；仅本 client 内使用。 */
+  private captureCookies(headers: unknown): void {
+    const h = headers as Record<string, unknown> | undefined
+    const raw = h?.['set-cookie'] ?? h?.['Set-Cookie']
+    const values = Array.isArray(raw) ? raw : typeof raw === 'string' ? [raw] : []
+    for (const value of values) {
+      if (typeof value !== 'string') continue
+      const pair = value.split(';', 1)[0] ?? ''
+      const eq = pair.indexOf('=')
+      if (eq <= 0) continue
+      this.cookies.set(pair.slice(0, eq), pair.slice(eq + 1))
+    }
+  }
+
+  /** 获取 Jenkins CSRF crumb；CSRF 未启用/无权限时返回 undefined，不抛错。 */
+  private async csrfCrumb(): Promise<{ field: string; value: string } | undefined> {
+    if (this.crumb !== undefined) return this.crumb
+    try {
+      const res = await this.http.get<{ crumb?: string; crumbRequestField?: string }>('/crumbIssuer/api/json')
+      if (typeof res.data?.crumb === 'string' && typeof res.data?.crumbRequestField === 'string') {
+        this.crumb = { field: res.data.crumbRequestField, value: res.data.crumb }
+        return this.crumb
+      }
+    } catch {
+      // CSRF 未启用 / crumb 接口不可用：交给原 403 映射
+    }
+    return undefined
   }
 
   /* ── 内部工具 ─────────────────────────────────────────────────── */
@@ -205,11 +256,27 @@ export class JenkinsClient {
     }
   }
 
-  /** 统一请求封装：POST（config 可含 data/params），出错走 mapError */
+  /** 统一请求封装：POST（config 可含 data/params）；403 时尝试 CSRF crumb 重试一次。 */
   private async post(path: string, config?: AxiosRequestConfig, context?: string): Promise<void> {
     try {
       await this.http.post(path, config?.data, config)
     } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.status === 403) {
+        this.crumb = undefined // crumb 可能过期；403 时重新取
+        const crumb = await this.csrfCrumb()
+        if (crumb !== undefined) {
+          try {
+            const retryConfig: AxiosRequestConfig = {
+              ...config,
+              headers: { ...(config?.headers ?? {}), [crumb.field]: crumb.value },
+            }
+            await this.http.post(path, config?.data, retryConfig)
+            return
+          } catch (retryErr) {
+            throw mapError(retryErr, context ?? path)
+          }
+        }
+      }
       throw mapError(err, context ?? path)
     }
   }
