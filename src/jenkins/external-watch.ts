@@ -10,6 +10,8 @@ import { UNKNOWN_WORKSPACE_ID } from './registry.js'
 
 export const EXTERNAL_SESSION_ID = 'dsh-jenkins-panel:external'
 const MAX_IMPORTS_PER_JOB = 20
+/** 给插件触发记录落盘留出时间，避免把刚触发的构建误判为外部。 */
+const EXTERNAL_GRACE_MS = 90_000
 
 export interface ExternalWatchOptions {
   registry: TriggerRegistry
@@ -84,6 +86,15 @@ export function createExternalWatch(options: ExternalWatchOptions): ExternalWatc
             .sort((a, b) => a.number - b.number)
             .slice(-MAX_IMPORTS_PER_JOB)
           for (const build of candidates) {
+            // 同一 job/build 已有记录（插件 trigger/delegate）时绝不再造一条 external。
+            if (options.registry.all.some((record) =>
+              record.connection === group.connection &&
+              record.jobName === group.jobName &&
+              record.buildNumber === build.number,
+            )) continue
+            // 构建刚结束的 90 秒内不补录：插件触发记录可能还没落盘。
+            if (build.building === true) continue
+            if (build.timestamp !== undefined && Date.now() - build.timestamp < EXTERNAL_GRACE_MS) continue
             const status = statusOf(build)
             const record = await options.registry.recordTrigger({
               connection: group.connection,

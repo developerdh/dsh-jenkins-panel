@@ -71,7 +71,7 @@ lint / typecheck / test / build 通过
 ## 其他已知缺口
 
 - Jenkins CSRF crumb 已支持 403 自动重试（带 crumb + session cookie）；
-- **外部构建补录**：插件用过的 Job 会补录 Jenkins UI 新构建；从未被插件使用的 Job 不补录；
+- **外部构建补录**：插件用过的 Job 会补录 Jenkins UI 新构建；已有记录跳过，构建结束 90 秒后才补录；从未被插件使用的 Job 不补录；
 - **失败摘要不落通知**：只给 `failureStage`，日志由模型调用 `jenkins_build_log`；
 - **插件 host 日志无模型工具**：模型可读 Jenkins 构建日志，但读不到插件内部 host 日志；
 - **成功/失败构建 wait E2E 已完成**（#5638 SUCCESS / #5607 FAILURE，failureStage=docker_login）；
