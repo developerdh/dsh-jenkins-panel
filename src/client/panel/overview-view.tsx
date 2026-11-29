@@ -55,9 +55,9 @@ export function isExternalRecord(record: Pick<TriggerRecord, 'source'>): boolean
   return record.source === 'external'
 }
 
-/** 记录是否来自 subagent 的另一个会话（用于面板标识）。 */
-export function isSubagentRecord(record: Pick<TriggerRecord, 'sessionId'>, activeSessionId?: string): boolean {
-  return activeSessionId !== undefined && record.sessionId !== activeSessionId
+/** 记录是否由 subagent 触发（使用记录里的真实 agent 来源）。 */
+export function isSubagentRecord(record: Pick<TriggerRecord, 'agent'>, _activeSessionId?: string): boolean {
+  return record.agent === 'subagent'
 }
 
 /** 过滤匹配（纯函数）：空选 = 全部 */
@@ -480,7 +480,7 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
                   <span className="jenkins_tnodeDisplay">{overviewRecordLabel(r)}</span>
                   {isExternalRecord(r) ? (
                     <span className="jenkins_subagentBadge" title="Jenkins UI 直接触发的外部构建">外部</span>
-                  ) : isSubagentRecord(r, sessionId) && (
+                  ) : isSubagentRecord(r) && (
                     <span className="jenkins_subagentBadge" title={`subagent session: ${r.sessionId}`}>子任务</span>
                   )}
                   <span className="jenkins_overviewBuild">

@@ -113,6 +113,8 @@ export interface TriggerInput {
   analyze?: boolean
   /** 默认 conversation；外部扫描补录用 external */
   source?: 'conversation' | 'external'
+  /** 触发工具执行者（main/subagent） */
+  agent?: 'main' | 'subagent'
 }
 
 /** 无法解析工作区时的固定 sentinel（不参与「当前工作区」过滤，展示为「未知工作区」） */
@@ -306,6 +308,7 @@ export class TriggerRegistry {
       ...(input.notify === undefined ? {} : { notify: input.notify }),
       ...(input.analyze === undefined ? {} : { analyze: input.analyze }),
       source: input.source ?? 'conversation',
+      ...(input.agent === undefined ? {} : { agent: input.agent }),
       analysis: 'not_analyzed',
     }
     this.records.push(record)

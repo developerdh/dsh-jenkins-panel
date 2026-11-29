@@ -359,6 +359,8 @@ export interface TriggerRecord {
   queuePosition?: number
   queueTotal?: number
   source: 'conversation' | 'external'
+  /** 触发工具执行者；旧记录缺省 */
+  agent?: 'main' | 'subagent'
 }
 
 /** 全会话状态分布（不受状态过滤影响；驱动总览 chips 计数） */

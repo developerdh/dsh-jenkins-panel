@@ -124,7 +124,14 @@ export async function recordTriggered(
       workspaceId = UNKNOWN_WORKSPACE_ID
     }
   }
-  return triggerRegistry.recordTrigger({ ...input, sessionId, workspaceId, workspaceName })
+  const agent = exec.agent as { session?: { header?: { origin?: string } } } | undefined
+  return triggerRegistry.recordTrigger({
+    ...input,
+    sessionId,
+    workspaceId,
+    workspaceName,
+    agent: agent?.session?.header?.origin === 'subagent' ? 'subagent' : 'main',
+  })
 }
 
 /** 队列 Location → queueId */

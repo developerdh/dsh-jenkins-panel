@@ -135,9 +135,9 @@ describe('overviewJobPathVisible（避免第二行重复）', () => {
 
 describe('isSubagentRecord（面板子任务标识）', () => {
   it('marks records whose session differs from the active session', () => {
-    expect(isSubagentRecord({ sessionId: 'child' }, 'parent')).toBe(true)
-    expect(isSubagentRecord({ sessionId: 'parent' }, 'parent')).toBe(false)
-    expect(isSubagentRecord({ sessionId: 'child' }, undefined)).toBe(false)
+    expect(isSubagentRecord({ agent: 'subagent' }, 'parent')).toBe(true)
+    expect(isSubagentRecord({ agent: 'main' }, 'parent')).toBe(false)
+    expect(isSubagentRecord({}, undefined)).toBe(false)
   })
 })
 

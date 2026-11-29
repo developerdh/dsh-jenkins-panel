@@ -48,6 +48,7 @@ describe('jenkins_build_trigger', () => {
       params: { BRANCH: 'fix' },
       notify: true,
       analyze: true,
+      agent: 'main',
       sessionId: 'session-1',
       workspaceId: UNKNOWN_WORKSPACE_ID,
       workspaceName: undefined,

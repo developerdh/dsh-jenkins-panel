@@ -97,6 +97,7 @@ describe('recordTriggered（触发记录写入守卫）', () => {
       displayName: '部署',
       queueId: 42,
       params: { BRANCH: 'main' },
+      agent: 'main',
     })
     expect(recordTrigger).toHaveBeenCalledWith({
       connection: 'prod',
@@ -104,6 +105,7 @@ describe('recordTriggered（触发记录写入守卫）', () => {
       displayName: '部署',
       queueId: 42,
       params: { BRANCH: 'main' },
+      agent: 'main',
       sessionId: 'session-1',
       // V7 契约：workspaceOf 未接线时仍写入 sentinel（「未知工作区」），workspaceName 缺省为 undefined
       workspaceId: UNKNOWN_WORKSPACE_ID,

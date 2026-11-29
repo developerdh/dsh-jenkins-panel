@@ -97,6 +97,7 @@ export function createExternalWatch(options: ExternalWatchOptions): ExternalWatc
               notify: false,
               analyze: false,
               source: 'external',
+              agent: 'main',
             })
             record.status = status
             record.rawResult = build.result
