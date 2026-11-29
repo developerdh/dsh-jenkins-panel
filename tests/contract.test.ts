@@ -2,8 +2,8 @@
  * 契约对拍测试（FIN-M3-02 阶段 3 + 连接枚举工具补充）
  *
  * 基线：docs/interface-and-data-model.md
- *   - §3 工具契约：24 个 jenkins_* 工具入参 schema / 返回结构逐条断言
- *     （23 个单连接工具 + jenkins_connection_list 连接枚举补充）；
+ *   - §3 工具契约：25 个 jenkins_* 工具入参 schema / 返回结构逐条断言
+ *     （24 个单连接工具 + jenkins_connection_list 连接枚举补充）；
  *   - §5 路由契约：20 个 POST method（含回流补的 build.log.stream/retry/cancel/delete
  *     与 session.cwd）+ GET /jenkins/api/file 媒体路由。
  *
@@ -48,13 +48,14 @@ const TOOL_PARAMS: Record<string, ParamSpec> = {
   jenkins_job_info: { required: ['jobName'], optional: [] },
   jenkins_job_params: { required: ['jobName'], optional: [] },
   // 用户需求（2026-09-01）：取消 wait/pollInterval/timeout 入口（恒不等待，触发即返回）
-  jenkins_build_trigger: { required: ['jobName'], optional: ['parameters', 'delay', 'notify'] },
+  jenkins_build_trigger: { required: ['jobName'], optional: ['parameters', 'delay', 'notify', 'analyze'] },
+  jenkins_build_wait: { required: [], optional: ['triggerId', 'jobName', 'buildNumber', 'timeoutMs'] },
   jenkins_build_status: { required: ['jobName'], optional: ['buildNumber'] },
   jenkins_build_info: { required: ['jobName'], optional: ['buildNumber'] },
   jenkins_build_log: { required: ['jobName'], optional: ['buildNumber', 'startLine', 'limit', 'tail'] },
   jenkins_build_history: { required: ['jobName'], optional: ['limit', 'status'] },
   jenkins_build_history_all: { required: [], optional: ['page', 'pageSize', 'perJobLimit'] },
-  jenkins_build_retry: { required: ['jobName'], optional: ['notify'] },
+  jenkins_build_retry: { required: ['jobName'], optional: ['notify', 'analyze'] },
   jenkins_build_cancel: { required: ['jobName', 'buildNumber'], optional: ['mode'] },
   jenkins_build_delete: { required: ['jobName', 'buildNumber'], optional: [] },
   jenkins_build_artifacts: { required: ['jobName'], optional: ['buildNumber'] },
@@ -74,7 +75,7 @@ const TOOL_PARAMS: Record<string, ParamSpec> = {
 /** 无 connection 参数的例外工具（§3 通用「connection 恒可选」约定的显式例外） */
 const CONNECTIONLESS_TOOLS = new Set(['jenkins_connection_list'])
 
-/** 全部 24 个工具定义（与注册顺序无关；registerJenkinsTools 的展开源） */
+/** 全部 25 个工具定义（与注册顺序无关；registerJenkinsTools 的展开源） */
 function allTools(): Map<string, ToolDefinition> {
   const bed = createBed()
   const tools = [...defineJobTools(bed.deps), ...defineBuildTools(bed.deps), ...defineOpsTools(bed.deps)]
@@ -102,12 +103,12 @@ const JOB = { name: 'deploy', fullName: 'project/deploy', displayName: '部署',
  * §3 工具入参 schema 对拍
  * ──────────────────────────────────────────────────────────────────── */
 
-describe('§3 工具入参 schema 对拍（24 个）', () => {
+describe('§3 工具入参 schema 对拍（25 个）', () => {
   it('工具集合 = §3 表格 24 个，无缺失无多余', () => {
     const byName = allTools()
     const names = [...byName.keys()].sort()
     expect(names).toEqual(Object.keys(TOOL_PARAMS).sort())
-    expect(names).toHaveLength(24)
+    expect(names).toHaveLength(25)
   })
 
   it.each(Object.entries(TOOL_PARAMS))('%s 入参逐项断言（required/optional/connection）', (name, spec) => {

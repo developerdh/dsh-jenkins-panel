@@ -7,7 +7,8 @@ describe('Jenkins async build prompt', () => {
     expect(JENKINS_ASYNC_BUILD_PROMPT).toContain('立即结束当前 turn')
     expect(JENKINS_ASYNC_BUILD_PROMPT).toContain('不要 sleep')
     expect(JENKINS_ASYNC_BUILD_PROMPT).toContain('不要轮询')
-    expect(JENKINS_ASYNC_BUILD_PROMPT).toContain('自动向当前会话回推通知')
+    expect(JENKINS_ASYNC_BUILD_PROMPT).toContain('jenkins_build_wait')
+    expect(JENKINS_ASYNC_BUILD_PROMPT).toContain('notify=true')
   })
 
   it('returns distinct next actions for notify on/off', () => {

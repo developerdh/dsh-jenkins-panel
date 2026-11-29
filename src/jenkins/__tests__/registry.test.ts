@@ -414,6 +414,56 @@ describe('持久化容错与门控', () => {
   })
 })
 
+describe('jenkins_build_wait 的终态等待', () => {
+  it('已在终态立即返回；running → SUCCESS 时由轮询事件唤醒', async () => {
+    const info: Partial<BuildInfo> = { building: true }
+    const client = fakeClient({ getBuildStatus: vi.fn(async () => build(info)) })
+    const registry = await createTriggerRegistry(makeOptions({ getClient: async () => client }))
+    const record = await registry.recordTrigger(recordInput({ buildNumber: 5 }))
+
+    const waiting = registry.waitForTerminal(record.id, { timeoutMs: 5_000 })
+    info.building = false
+    info.result = 'SUCCESS'
+    info.duration = 1000
+    info.url = 'https://jenkins/job/deploy/5/'
+    await registry.pollOnce()
+    const result = await waiting
+    expect(result).toMatchObject({
+      kind: 'terminal',
+      record: expect.objectContaining({ status: 'ok', rawResult: 'SUCCESS', durationMs: 1000 }),
+    })
+  })
+
+  it('timeout 和 abort 只结束等待，不改变记录', async () => {
+    const client = fakeClient({ getBuildStatus: vi.fn(async () => build({ building: true })) })
+    const registry = await createTriggerRegistry(makeOptions({ getClient: async () => client }))
+    const record = await registry.recordTrigger(recordInput({ buildNumber: 6 }))
+    vi.useFakeTimers()
+    try {
+      const timeout = registry.waitForTerminal(record.id, { timeoutMs: 50 })
+      await vi.advanceTimersByTimeAsync(60)
+      await expect(timeout).resolves.toEqual({ kind: 'timeout' })
+
+      const controller = new AbortController()
+      const aborted = registry.waitForTerminal(record.id, { timeoutMs: 5_000, signal: controller.signal })
+      controller.abort()
+      await expect(aborted).resolves.toEqual({ kind: 'cancelled' })
+      expect(registry.all[0]!.status).toBe('running')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('missing id 返回 not_found；delete 唤醒等待者', async () => {
+    const registry = await createTriggerRegistry(makeOptions())
+    await expect(registry.waitForTerminal('missing', { timeoutMs: 10 })).resolves.toEqual({ kind: 'not_found' })
+    const record = await registry.recordTrigger(recordInput({ buildNumber: 7 }))
+    const waiting = registry.waitForTerminal(record.id, { timeoutMs: 5_000 })
+    await registry.delete('session-A', record.id)
+    await expect(waiting).resolves.toEqual({ kind: 'not_found' })
+  })
+})
+
 describe('构建开始钩子（onBuildStarted）', () => {
   it('fires once when a queued record resolves to running', async () => {
     const onBuildStarted = vi.fn(async () => {})

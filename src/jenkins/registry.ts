@@ -69,6 +69,8 @@ export interface TriggerRecord {
   pushedAt?: number
   /** 触发时是否希望完成后主动回推（新记录显式设置；旧记录 undefined = 否） */
   notify?: boolean
+  /** 是否允许失败自动分析（subagent wait 模式应显式 false；旧记录 undefined = 是） */
+  analyze?: boolean
   notification?: NotificationState
   notifiedAt?: number
   /** 排队超过阈值后的“构建已开始”通知状态 */
@@ -96,6 +98,8 @@ export interface TriggerInput {
   workspaceName?: string
   /** 触发工具默认为 true；false = fire-and-forget，完成后不唤醒会话 */
   notify?: boolean
+  /** 是否允许失败自动分析；false 时不推送 analysis 任务书 */
+  analyze?: boolean
 }
 
 /** 无法解析工作区时的固定 sentinel（不参与「当前工作区」过滤，展示为「未知工作区」） */
@@ -189,6 +193,24 @@ function isTriggerRecord(value: unknown): value is TriggerRecord {
   return typeof r.id === 'string' && typeof r.sessionId === 'string' && typeof r.jobName === 'string'
 }
 
+/** 等待构建终态的结果（waitForTerminal 用；不抛异常，便于工具/子 agent 统一处理）。 */
+export type TriggerWaitResult =
+  | { kind: 'terminal'; record: TriggerRecord }
+  | { kind: 'timeout' }
+  | { kind: 'cancelled' }
+  | { kind: 'not_found' }
+
+export interface TriggerWaitOptions {
+  /** 最长等待时间；到点返回 timeout，不取消构建 */
+  timeoutMs: number
+  /** 调用方取消信号（工具 exec.signal）；abort 后返回 cancelled */
+  signal?: AbortSignal
+}
+
+function isTerminalStatus(status: TriggerStatus): boolean {
+  return status === 'ok' || status === 'fail' || status === 'aborted'
+}
+
 export class TriggerRegistry {
   private records: TriggerRecord[] = []
   private visible = true
@@ -199,6 +221,8 @@ export class TriggerRegistry {
   private readonly options: TriggerRegistryOptions
   private readonly now: () => Date
   private readonly logger: (message: string) => void
+  /** 终态等待者：id → resolve 集合（只在本进程；插件重启后等待方自行超时/取消） */
+  private readonly waiters = new Map<string, Set<(result: TriggerWaitResult) => void>>()
 
   constructor(options: TriggerRegistryOptions) {
     this.options = options
@@ -266,6 +290,7 @@ export class TriggerRegistry {
       workspaceId: input.workspaceId,
       workspaceName: input.workspaceName,
       ...(input.notify === undefined ? {} : { notify: input.notify }),
+      ...(input.analyze === undefined ? {} : { analyze: input.analyze }),
       source: 'conversation',
       analysis: 'not_analyzed',
     }
@@ -300,9 +325,14 @@ export class TriggerRegistry {
    */
   async delete(sessionId: string, id?: string): Promise<number> {
     const before = this.records.length
+    const removedIds = new Set(
+      (id ? this.records.filter((r) => r.id === id) : this.records.filter((r) => r.sessionId === sessionId))
+        .map((r) => r.id),
+    )
     this.records = id
       ? this.records.filter((r) => r.id !== id)
       : this.records.filter((r) => r.sessionId !== sessionId)
+    for (const removedId of removedIds) this.settleWaiters(removedId, { kind: 'not_found' })
     await this.save()
     return before - this.records.length
   }
@@ -365,9 +395,13 @@ export class TriggerRegistry {
     this.sweepTimer = undefined
   }
 
-  /** 释放（停止定时器；写盘已按次完成，无需额外 flush） */
+  /** 释放（停止定时器；等待者统一 cancelled，避免插件卸载后悬挂） */
   dispose(): void {
     this.stop()
+    for (const [id, set] of this.waiters) {
+      this.waiters.delete(id)
+      for (const resolve of [...set]) resolve({ kind: 'cancelled' })
+    }
   }
 
   /** visible 门控：面板折叠/关闭时暂停定时轮询 */
@@ -378,6 +412,51 @@ export class TriggerRegistry {
   /** 强制即时刷新（绕过 visible 门控；打开构建详情/手动刷新时调用） */
   async refreshNow(): Promise<void> {
     await this.pollOnce()
+  }
+
+  /**
+   * 等待某条触发记录进入终态：已终态立即返回；否则挂到 registry 的终态事件，
+   * 不 sleep、不自行轮询。timeout/signal 只结束等待，不取消 Jenkins 构建。
+   */
+  waitForTerminal(id: string, options: TriggerWaitOptions): Promise<TriggerWaitResult> {
+    const record = this.records.find((r) => r.id === id)
+    if (record === undefined) return Promise.resolve({ kind: 'not_found' })
+    if (isTerminalStatus(record.status)) return Promise.resolve({ kind: 'terminal', record })
+    if (options.signal?.aborted === true) return Promise.resolve({ kind: 'cancelled' })
+
+    return new Promise<TriggerWaitResult>((resolve) => {
+      let settled = false
+      // Assigned after finish exists; a mutable holder keeps the abort path safe.
+      // eslint-disable-next-line prefer-const
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const finish = (result: TriggerWaitResult): void => {
+        if (settled) return
+        settled = true
+        if (timer !== undefined) clearTimeout(timer)
+        options.signal?.removeEventListener('abort', onAbort)
+        const set = this.waiters.get(id)
+        if (set !== undefined) {
+          set.delete(finish)
+          if (set.size === 0) this.waiters.delete(id)
+        }
+        resolve(result)
+      }
+      const onAbort = (): void => finish({ kind: 'cancelled' })
+      const set = this.waiters.get(id) ?? new Set()
+      set.add(finish)
+      this.waiters.set(id, set)
+      timer = setTimeout(() => finish({ kind: 'timeout' }), Math.max(1, options.timeoutMs))
+      timer.unref?.()
+      options.signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  }
+
+  /** 把一条记录的终态广播给等待者；无等待者时零开销。 */
+  private settleWaiters(id: string, result: TriggerWaitResult): void {
+    const set = this.waiters.get(id)
+    if (set === undefined) return
+    this.waiters.delete(id)
+    for (const resolve of [...set]) resolve(result)
   }
 
   /** 轮询一轮：在途记录（queued/running）逐条刷新；有变更即写盘 */
@@ -478,6 +557,10 @@ export class TriggerRegistry {
       } catch {
         // 阶段接口不可用（Freestyle/旧插件）：不阻断失败通知
       }
+    }
+    // 终态快照（含 failureStage）就绪后再广播：wait 的调用方拿到完整结果。
+    if (prev !== next && isTerminalStatus(next)) {
+      this.settleWaiters(record.id, { kind: 'terminal', record })
     }
     // 在途 → 终态：通知服务先看到完整快照；失败分析仍走独立回调。
     if (prev !== next && (next === 'ok' || next === 'fail' || next === 'aborted') && this.options.onBuildTerminal) {

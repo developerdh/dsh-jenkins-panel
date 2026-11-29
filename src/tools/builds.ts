@@ -1,5 +1,5 @@
 /**
- * 构建类工具（HOST-M1-06）：jenkins_build_trigger/status/info/log/history/history_all/retry/cancel/delete/artifacts（10 个）
+ * 构建类工具（HOST-M1-06）：trigger/status/info/log/history/history_all/retry/cancel/delete/artifacts/wait（11 个）
  *
  * 契约来源：docs/interface-and-data-model.md §3/§4/§7。
  * - build_trigger 顺序（architecture §2.3）：解析名称 → 现拉参数 → 校验/合并 → 触发；
@@ -12,6 +12,7 @@
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 
 import { getAllBuildHistory } from '../jenkins/all-build-history.js'
+import type { TriggerRecord, TriggerWaitResult } from '../jenkins/registry.js'
 import type { BuildResult, ParameterDefinition } from '../jenkins/types.js'
 import { redactParams } from '../jenkins/params.js'
 import { ensureAsyncBuildPrompt, NEXT_ACTION_NO_NOTIFICATION, NEXT_ACTION_WAIT_NOTIFICATION, triggerNotice } from '../prompts.js'
@@ -35,18 +36,119 @@ function mergeParams(
   return merged
 }
 
+const DEFAULT_WAIT_TIMEOUT_MS = 30 * 60_000
+const MAX_WAIT_TIMEOUT_MS = 4 * 60 * 60_000
+const MANUAL_POLL_MS = 5_000
+
+function waitTimeoutOf(value: number | undefined): number {
+  const requested = value ?? DEFAULT_WAIT_TIMEOUT_MS
+  return Math.min(MAX_WAIT_TIMEOUT_MS, Math.max(1_000, Math.floor(requested)))
+}
+
+function resultForStatus(status: TriggerRecord['status']): string {
+  if (status === 'ok') return 'SUCCESS'
+  if (status === 'fail') return 'FAILURE'
+  return 'ABORTED'
+}
+
+function terminalWaitPayload(record: TriggerRecord): Record<string, unknown> {
+  return {
+    triggerId: record.id,
+    ...(record.queueId === undefined ? {} : { queueId: record.queueId }),
+    ...(record.buildNumber === undefined ? {} : { buildNumber: record.buildNumber }),
+    state: record.status,
+    result: record.rawResult ?? resultForStatus(record.status),
+    ...(record.durationMs === undefined ? {} : { durationMs: record.durationMs }),
+    ...(record.buildUrl === undefined ? {} : { url: record.buildUrl }),
+    ...(record.failureStage === undefined ? {} : { failureStage: record.failureStage }),
+    timedOut: false,
+    message: `构建已结束：${record.status}`,
+  }
+}
+
+function waitResultPayload(result: TriggerWaitResult, triggerId: string | undefined, timeoutMs: number): Record<string, unknown> {
+  if (result.kind === 'terminal') return terminalWaitPayload(result.record)
+  if (result.kind === 'timeout') {
+    return { ...(triggerId === undefined ? {} : { triggerId }), state: 'timeout', timedOut: true, timeoutMs, message: `等待超时（${timeoutMs}ms），构建可能仍在运行；可再次调用 jenkins_build_wait` }
+  }
+  if (result.kind === 'cancelled') {
+    return { ...(triggerId === undefined ? {} : { triggerId }), state: 'cancelled', timedOut: false, message: '等待已取消' }
+  }
+  return { ...(triggerId === undefined ? {} : { triggerId }), state: 'not_found', timedOut: false, message: '未找到触发记录' }
+}
+
+function sleepWithSignal(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  if (signal?.aborted === true) return Promise.resolve()
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(done, Math.max(0, ms))
+    timer.unref?.()
+    function done(): void {
+      signal?.removeEventListener('abort', done)
+      clearTimeout(timer)
+      resolve()
+    }
+    signal?.addEventListener('abort', done, { once: true })
+  })
+}
+
+async function waitForManualBuild(
+  deps: JenkinsToolsDeps,
+  args: { connection?: string; jobName: string; buildNumber: number; timeoutMs: number },
+  signal: AbortSignal | undefined,
+): Promise<Record<string, unknown>> {
+  const client = await deps.getClient(args.connection)
+  const { fullName } = await resolveJobPath(client, args.jobName)
+  const deadline = Date.now() + args.timeoutMs
+  for (;;) {
+    if (signal?.aborted === true) {
+      return { state: 'cancelled', timedOut: false, message: '等待已取消' }
+    }
+    const info = await client.getBuildStatus(fullName, args.buildNumber)
+    if (info.building !== true && info.result !== undefined) {
+      const status = info.result === 'SUCCESS' || info.result === 'UNSTABLE'
+        ? 'ok'
+        : info.result === 'FAILURE' ? 'fail' : 'aborted'
+      let failureStage: string | undefined
+      if (status === 'fail') {
+        try {
+          const stages = await client.getBuildStages(fullName, args.buildNumber)
+          failureStage = stages.find((stage) => stage.status.toUpperCase() === 'FAILED')?.name
+        } catch {
+          // 阶段接口不可用不阻断结果
+        }
+      }
+      return {
+        state: status,
+        result: info.result,
+        buildNumber: info.number ?? args.buildNumber,
+        ...(info.duration === undefined ? {} : { durationMs: info.duration }),
+        ...(info.url === undefined ? {} : { url: info.url }),
+        ...(failureStage === undefined ? {} : { failureStage }),
+        timedOut: false,
+        message: `构建已结束：${status}`,
+      }
+    }
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) {
+      return { state: 'timeout', timedOut: true, timeoutMs: args.timeoutMs, message: `等待超时（${args.timeoutMs}ms），构建可能仍在运行` }
+    }
+    await sleepWithSignal(Math.min(MANUAL_POLL_MS, remaining), signal)
+  }
+}
+
 export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
   return [
     defineTool({
       name: 'jenkins_build_trigger',
       description:
-        '触发Jenkins任务构建。内部顺序：解析名称 → 现拉参数 → 校验/合并 → 触发；成功后写入触发记录。**恒不等待**，立即返回。触发后请直接结束本轮：禁止 sleep、禁止轮询等待构建号/URL；插件会在构建开始（排队超过 30s）和完成时主动向当前会话回推通知（notify=false 可关闭）。',
+        '触发Jenkins任务构建。内部顺序：解析名称 → 现拉参数 → 校验/合并 → 触发；成功后写入触发记录。**恒不等待**，立即返回。触发后请直接结束本轮：禁止 sleep、禁止轮询等待构建号/URL；插件会在构建开始（排队超过 30s）和完成时主动向当前会话回推通知（notify=false 可关闭）。subagent 做构建时应使用 notify=false + analyze=false，并调用 jenkins_build_wait。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径（多候选时停下询问）', required: true },
         parameters: { type: 'object', additionalProperties: true, description: '构建参数（覆盖默认值；缺省用任务默认参数）' },
         delay: { type: 'integer', description: '延迟触发（秒）' },
-        notify: { type: 'boolean', description: '构建完成时主动回推当前会话（默认 true；fire-and-forget 可设 false）' },
+        notify: { type: 'boolean', description: '构建完成时主动回推当前会话（默认 true；subagent wait 模式设 false）' },
+        analyze: { type: 'boolean', description: '失败时自动回推分析任务书（默认 true；subagent wait 模式设 false，由子 agent 自己读日志）' },
       },
       output: { schema: { type: 'json', description: '{ triggerId?, queueId?, queueUrl?, jobName, displayName, status, notify, params }' }, render: (_args, value) => textContent(value) },
       async execute(args, exec) {
@@ -55,6 +157,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         const definitions = await client.getJobParams(fullName)
         const merged = mergeParams(definitions, args.parameters)
         const notify = deps.notifyDefault !== false && args.notify !== false
+        const analyze = args.analyze !== false
         if (args.delay && args.delay > 0) await sleep(args.delay * 1000)
         const { queueUrl } = await client.triggerBuild(fullName, merged)
         const queueId = queueIdFromUrl(queueUrl)
@@ -66,6 +169,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
           queueId,
           params: merged,
           notify,
+          analyze,
         })
         ensureAsyncBuildPrompt(exec.agent)
         ensureAsyncBuildPrompt(exec.agent)
@@ -81,6 +185,36 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
           nextAction: notify ? NEXT_ACTION_WAIT_NOTIFICATION : NEXT_ACTION_NO_NOTIFICATION,
           notice: triggerNotice(notify),
         })
+      },
+    }),
+
+    defineTool({
+      name: 'jenkins_build_wait',
+      description: '等待 Jenkins 构建进入终态（事件驱动，不轮询、不消耗模型等待 token）。优先传 triggerId；也可用 jobName+buildNumber 等手动构建。默认最多等 30 分钟，超时返回 timeout，可再次调用。',
+      parameters: {
+        connection: { type: 'string', description: '连接名（缺省走默认连接）' },
+        triggerId: { type: 'string', description: '触发记录 id（jenkins_build_trigger 返回；优先使用）' },
+        jobName: { type: 'string', description: '任务名或路径（无 triggerId 时用）' },
+        buildNumber: { type: 'integer', description: '构建号（无 triggerId 时用）' },
+        timeoutMs: { type: 'integer', description: '最长等待毫秒数（默认 1800000 = 30 分钟，最大 14400000）' },
+      },
+      output: { schema: { type: 'json', description: '{ state, result?, triggerId?, buildNumber?, durationMs?, url?, failureStage?, timedOut, message }' }, render: (_args, value) => textContent(value) },
+      async execute(args, exec) {
+        const timeoutMs = waitTimeoutOf(args.timeoutMs)
+        if (args.triggerId !== undefined && args.triggerId !== '') {
+          if (deps.triggerRegistry === undefined) throw new Error('触发记录注册表未接线，无法按 triggerId 等待')
+          const result = await deps.triggerRegistry.waitForTerminal(args.triggerId, { timeoutMs, signal: exec.signal })
+          return asJson(waitResultPayload(result, args.triggerId, timeoutMs))
+        }
+        if (args.jobName === undefined || args.buildNumber === undefined || args.buildNumber <= 0) {
+          throw new Error('需要 triggerId，或 jobName + buildNumber')
+        }
+        return asJson(await waitForManualBuild(deps, {
+          connection: args.connection,
+          jobName: args.jobName,
+          buildNumber: args.buildNumber,
+          timeoutMs,
+        }, exec.signal))
       },
     }),
 
@@ -192,17 +326,19 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_retry',
       description:
-        '重试Jenkins构建（复用上次构建参数，POST /rebuild；成功后写触发记录）。**恒不等待**，立即返回。禁止 sleep/轮询；完成时默认主动回推当前会话（notify=false 可关闭）。',
+        '重试Jenkins构建（复用上次构建参数，POST /rebuild；成功后写触发记录）。**恒不等待**，立即返回。禁止 sleep/轮询；subagent wait 模式用 notify=false + analyze=false，并调用 jenkins_build_wait。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径', required: true },
-        notify: { type: 'boolean', description: '构建完成时主动回推当前会话（默认 true）' },
+        notify: { type: 'boolean', description: '构建完成时主动回推当前会话（默认 true；subagent wait 模式设 false）' },
+        analyze: { type: 'boolean', description: '失败时自动回推分析任务书（默认 true；subagent wait 模式设 false）' },
       },
       output: { schema: { type: 'json', description: '{ triggerId?, queueId?, queueUrl?, jobName, displayName, status, notify, params }' }, render: (_args, value) => textContent(value) },
       async execute(args, exec) {
         const client = await deps.getClient(args.connection)
         const { fullName, displayName } = await resolveJobPath(client, args.jobName)
         const notify = deps.notifyDefault !== false && args.notify !== false
+        const analyze = args.analyze !== false
         const { queueUrl } = await client.retryBuild(fullName)
         const queueId = queueIdFromUrl(queueUrl)
         // 用户要求：retry 同 trigger 取消 wait——恒不等待，重试即返回。
@@ -213,6 +349,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
           queueId,
           params: {},
           notify,
+          analyze,
         })
         return asJson({
           ...(record === undefined ? {} : { triggerId: record.id }),

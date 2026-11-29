@@ -6,7 +6,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { defineBuildTools } from '../builds.js'
-import { UNKNOWN_WORKSPACE_ID } from '../../jenkins/registry.js'
+import { UNKNOWN_WORKSPACE_ID, type TriggerRegistry } from '../../jenkins/registry.js'
 import { createBed, fakeExec, runTool } from './helpers.js'
 
 const JOBS = [
@@ -47,6 +47,7 @@ describe('jenkins_build_trigger', () => {
       queueId: 42,
       params: { BRANCH: 'fix' },
       notify: true,
+      analyze: true,
       sessionId: 'session-1',
       workspaceId: UNKNOWN_WORKSPACE_ID,
       workspaceName: undefined,
@@ -61,8 +62,8 @@ describe('jenkins_build_trigger', () => {
     const value = await runTool(byName.get('jenkins_build_trigger')!, { jobName: 'project/deploy', notify: false }) as Record<string, unknown>
     expect(value).toMatchObject({
       notify: false,
-      nextAction: 'end_turn_or_query_status_later',
-      notice: expect.stringContaining('未开启完成通知'),
+      nextAction: 'call_jenkins_build_wait',
+      notice: expect.stringContaining('jenkins_build_wait'),
     })
   })
 
@@ -302,5 +303,50 @@ describe('trigger response metadata', () => {
       notify: true,
       params: { TOKEN: '***', app_name: 'demo' },
     })
+  })
+})
+
+describe('jenkins_build_wait', () => {
+  it('maps a terminal trigger record without polling the model', async () => {
+    const waitForTerminal = vi.fn(async () => ({
+      kind: 'terminal' as const,
+      record: {
+        id: 'wait-1',
+        connection: 'prod',
+        jobName: 'project/deploy',
+        displayName: '部署',
+        buildNumber: 42,
+        params: {},
+        status: 'ok' as const,
+        rawResult: 'SUCCESS' as const,
+        triggeredAt: 1,
+        statusUpdatedAt: 2,
+        durationMs: 1234,
+        buildUrl: 'https://jenkins/job/project/deploy/42/',
+        sessionId: 'session-1',
+        source: 'conversation' as const,
+      },
+    }))
+    const bed = createBed({ triggerRegistry: { waitForTerminal } as unknown as TriggerRegistry })
+    const byName = new Map(defineBuildTools(bed.deps).map((t) => [t.name, t]))
+    const value = await runTool(byName.get('jenkins_build_wait')!, { triggerId: 'wait-1' }) as Record<string, unknown>
+    expect(waitForTerminal).toHaveBeenCalledWith('wait-1', expect.objectContaining({ timeoutMs: 1_800_000 }))
+    expect(value).toMatchObject({
+      triggerId: 'wait-1',
+      buildNumber: 42,
+      state: 'ok',
+      result: 'SUCCESS',
+      durationMs: 1234,
+      timedOut: false,
+    })
+  })
+
+  it('maps timeout and cancellation without throwing', async () => {
+    const waitForTerminal = vi.fn(async () => ({ kind: 'timeout' as const }))
+    const bed = createBed({ triggerRegistry: { waitForTerminal } as unknown as TriggerRegistry })
+    const byName = new Map(defineBuildTools(bed.deps).map((t) => [t.name, t]))
+    const value = await runTool(byName.get('jenkins_build_wait')!, { triggerId: 'wait-2', timeoutMs: 5000 }) as Record<string, unknown>
+    expect(waitForTerminal).toHaveBeenCalledWith('wait-2', expect.objectContaining({ timeoutMs: 5000 }))
+    expect(value).toMatchObject({ triggerId: 'wait-2', state: 'timeout', timedOut: true })
   })
 })

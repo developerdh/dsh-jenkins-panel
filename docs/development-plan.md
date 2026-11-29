@@ -8,7 +8,9 @@
 已完成：
 
 - 右侧栏「Jenkins面板」页签，和「会话信息 / 任务」同属官方右侧栏；
-- 构建取消 / 强制终止（stop → term → kill）能力，面板「强制终止」走 `/kill`。
+- 构建取消 / 强制终止（stop → term → kill）能力，面板「强制终止」走 `/kill`；
+- `jenkins_build_wait` 事件驱动等待（triggerId / 手动构建），支持超时和取消；
+- subagent 构建模式：`notify=false + analyze=false + wait`，主 agent 只收摘要。
 - 总览/任务/构建详情、日志、产物、工作空间；
 - 多连接、凭据服务、设置页/插件页连接配置；
 - 触发记录注册表（持久化、TTL、并发去重）；
@@ -24,7 +26,7 @@
 
 ```text
 lint / typecheck / test / build 通过
-462 tests
+474 tests
 ```
 
 ## P0 / P1（已完成）
@@ -38,6 +40,11 @@ lint / typecheck / test / build 通过
 | 排队 > 30s 的 build_started | ✅ |
 | 完成通知补 triggerId / failureStage | ✅ |
 | 失败分析给出重试建议但不自动重试 | ✅ |
+
+## 已完成（续）
+
+- subagent 构建模式与 wait；
+- trigger 的 `analyze` 独立开关。
 
 ## P2（未实现）
 

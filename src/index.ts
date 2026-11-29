@@ -256,7 +256,7 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
     onBuildStarted: (record) => notifierRef.current?.handleStarted(record),
     onBuildTerminal: (record, previous, next) => notifierRef.current?.handle(record, previous, next),
     onBuildFailed: config.analysis.enabled
-      ? (record) => (handleBuildFailed ? handleBuildFailed(record) : undefined)
+      ? (record) => (record.analyze === false ? undefined : handleBuildFailed ? handleBuildFailed(record) : undefined)
       : undefined,
   })
   if (config.analysis.enabled) {
