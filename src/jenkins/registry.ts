@@ -377,8 +377,9 @@ export class TriggerRegistry {
     this.stop()
     void this.sweepAndSave()
     this.pollTimer = setInterval(() => {
-      // watchAlways（失败自动分析开启时）：面板关闭也持续检测，不能跟着 visible 停
-      if (this.visible || this.options.watchAlways) void this.pollOnce()
+      // watchAlways（失败自动分析/通知开启时）：面板关闭也持续检测；
+      // 有 wait 等待者时同样必须轮询，否则 jenkins_build_wait 永远等不到终态。
+      if (this.visible || this.options.watchAlways || this.waiters.size > 0) void this.pollOnce()
     }, Math.max(50, this.options.pollIntervalMs))
     this.pollTimer.unref()
     this.sweepTimer = setInterval(() => {
