@@ -194,11 +194,47 @@ export function settingsOfSection(section: Record<string, unknown> | undefined):
 }
 
 /** 读 Config section 的 notifications.enabled（缺省 true，与 host Schema 默认一致）。 */
+export interface NotificationSettings {
+  enabled: boolean
+  onSuccess: boolean
+  onFailure: boolean
+  onAborted: boolean
+  onStarted: boolean
+  startedThresholdMs: number
+  debounceMs: number
+}
+
+export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettings = {
+  enabled: true,
+  onSuccess: true,
+  onFailure: false,
+  onAborted: false,
+  onStarted: true,
+  startedThresholdMs: 30_000,
+  debounceMs: 2_000,
+}
+
+export function notificationSettingsOf(section: Record<string, unknown> | undefined): NotificationSettings {
+  const raw = section?.notifications
+  if (typeof raw !== 'object' || raw === null) return DEFAULT_NOTIFICATION_SETTINGS
+  const value = raw as Record<string, unknown>
+  const bool = (key: keyof NotificationSettings, fallback: boolean): boolean =>
+    typeof value[key] === 'boolean' ? value[key] as boolean : fallback
+  const num = (key: keyof NotificationSettings, fallback: number): number =>
+    typeof value[key] === 'number' && Number.isFinite(value[key]) ? value[key] as number : fallback
+  return {
+    enabled: bool('enabled', true),
+    onSuccess: bool('onSuccess', true),
+    onFailure: bool('onFailure', false),
+    onAborted: bool('onAborted', false),
+    onStarted: bool('onStarted', true),
+    startedThresholdMs: num('startedThresholdMs', 30_000),
+    debounceMs: num('debounceMs', 2_000),
+  }
+}
+
 export function notificationsEnabledOf(section: Record<string, unknown> | undefined): boolean {
-  const notifications = section?.notifications
-  if (typeof notifications !== 'object' || notifications === null) return true
-  const enabled = (notifications as Record<string, unknown>).enabled
-  return typeof enabled === 'boolean' ? enabled : true
+  return notificationSettingsOf(section).enabled
 }
 
 /** 读 Config section 的 analysis.enabled（缺省 true，与 host Schema 默认一致） */
@@ -216,7 +252,7 @@ export function analysisEnabledOf(section: Record<string, unknown> | undefined):
  */
 export function sectionSetOp(
   section: Record<string, unknown> | undefined,
-  next: SectionSettings & { analysisEnabled: boolean; notificationsEnabled?: boolean },
+  next: SectionSettings & { analysisEnabled: boolean; notificationsEnabled?: boolean; notifications?: NotificationSettings },
 ): { op: 'set'; path: string[]; value: Record<string, unknown> } {
   const base = section ?? {}
   return {
@@ -227,10 +263,11 @@ export function sectionSetOp(
       defaultConnection: next.defaultConnection,
       connections: next.connections,
       analysis: { ...(typeof base.analysis === 'object' && base.analysis !== null ? base.analysis : {}), enabled: next.analysisEnabled },
-      ...(next.notificationsEnabled === undefined ? {} : {
+      ...(next.notifications === undefined && next.notificationsEnabled === undefined ? {} : {
         notifications: {
           ...(typeof base.notifications === 'object' && base.notifications !== null ? base.notifications : {}),
-          enabled: next.notificationsEnabled,
+          ...next.notifications,
+          ...(next.notificationsEnabled === undefined ? {} : { enabled: next.notificationsEnabled }),
         },
       }),
     },
@@ -272,7 +309,7 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
   const [conns, setConns] = useState<ConnRow[]>([])
   const [defaultConn, setDefaultConn] = useState('')
   const [analysisEnabled, setAnalysisEnabled] = useState(true)
-  const [notificationsEnabled, setNotificationsEnabled] = useState(true)
+  const [notificationSettings, setNotificationSettings] = useState<NotificationSettings>(DEFAULT_NOTIFICATION_SETTINGS)
   const [tokenStatus, setTokenStatus] = useState<Record<string, boolean>>({})
   const [editing, setEditing] = useState<string | null>(null)
   const [formOpen, setFormOpen] = useState(false)
@@ -328,7 +365,7 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
           setConns(s.connections)
           setDefaultConn(s.defaultConnection)
           setAnalysisEnabled(analysisEnabledOf(snap.value))
-          setNotificationsEnabled(notificationsEnabledOf(snap.value))
+          setNotificationSettings(notificationSettingsOf(snap.value))
         }
       }
       sync()
@@ -342,11 +379,11 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
   const persistSettings = async (
     next: SectionSettings,
     analysis: boolean = analysisEnabled,
-    notifications: boolean = notificationsEnabled,
+    notifications: NotificationSettings = notificationSettings,
   ): Promise<void> => {
     if (!writable) throw new Error('当前环境不可写配置（宿主未开放该命名空间）')
     if (configForm) {
-      const ok = await configForm.mutate([sectionSetOp(sectionRef.current, { ...next, analysisEnabled: analysis, notificationsEnabled: notifications })])
+      const ok = await configForm.mutate([sectionSetOp(sectionRef.current, { ...next, analysisEnabled: analysis, notifications })])
       if (!ok) throw new Error('宿主拒绝了配置写入（可能已被他人修改，请重试）')
       return
     }
@@ -369,15 +406,15 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
     }
   }
 
-  /** 构建完成通知开关（仅插件页配置通路）。 */
-  const toggleNotifications = async () => {
-    const next = !notificationsEnabled
+  /** 构建完成通知细项（仅插件页配置通路）；每次勾选立即持久化。 */
+  const updateNotification = async (key: keyof Pick<NotificationSettings, 'enabled' | 'onSuccess' | 'onFailure' | 'onAborted' | 'onStarted'>) => {
+    const next = { ...notificationSettings, [key]: !notificationSettings[key] }
     setBusy(true)
     setOpMessage(null)
     try {
       await persistSettings({ defaultConnection: defaultConn, connections: conns }, analysisEnabled, next)
-      setNotificationsEnabled(next)
-      setOpMessage(`构建完成通知已${next ? '开启' : '关闭'}`)
+      setNotificationSettings(next)
+      setOpMessage('通知配置已保存')
     } catch (err) {
       setOpMessage(err instanceof Error ? err.message : String(err))
     } finally {
@@ -648,21 +685,40 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
         <div className="jenkins_connCard" data-dsh-jenkins-panel-notifications-toggle="">
           <div className="jenkins_connCardTop">
             <span className="jenkins_connCardName">构建完成通知</span>
-            <span className={notificationsEnabled ? 'jenkins_testResult jenkins_testOk' : 'jenkins_testResult jenkins_testFail'}>
+            <span className={notificationSettings.enabled ? 'jenkins_testResult jenkins_testOk' : 'jenkins_testResult jenkins_testFail'}>
               <span className="jenkins_testDot" />
-              {notificationsEnabled ? '已开启' : '已关闭'}
+              {notificationSettings.enabled ? '已开启' : '已关闭'}
+            </span>
+          </div>
+          <div className="jenkins_connCardKv">
+            <span className="jenkins_kvKey">开关</span>
+            <span className="jenkins_connCardV">
+              {([
+                ['enabled', '总开关'],
+                ['onSuccess', '成功'],
+                ['onFailure', '失败'],
+                ['onAborted', '取消'],
+                ['onStarted', '开始'],
+              ] as const).map(([key, label]) => (
+                <label className="jenkins_checkRow" key={key}>
+                  <input
+                    type="checkbox"
+                    checked={notificationSettings[key]}
+                    onChange={() => void updateNotification(key)}
+                    disabled={busy || !writable}
+                  />
+                  {label}
+                </label>
+              ))}
             </span>
           </div>
           <div className="jenkins_connCardKv">
             <span className="jenkins_kvKey">说明</span>
-            <span className="jenkins_connCardV">插件触发的构建完成后，向触发会话回推短通知；会话离线时保留 pending 并重试</span>
+            <span className="jenkins_connCardV">
+              失败通知默认关闭，避免与失败自动分析双重唤醒；开始阈值/debounce 仍可通过配置 YAML 调整。会话离线时保留 pending 并指数退避重试。
+            </span>
           </div>
-          <div className="jenkins_ops">
-            <button type="button" className="jenkins_pillBtn" onClick={toggleNotifications} disabled={busy || !writable}>
-              {notificationsEnabled ? '关闭' : '开启'}
-            </button>
-            {!writable && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>当前环境不可写配置</span>}
-          </div>
+          {!writable && <span className="jenkins_opMessage">当前环境不可写配置</span>}
         </div>
       )}
 

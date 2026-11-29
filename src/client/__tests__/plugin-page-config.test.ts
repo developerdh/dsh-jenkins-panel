@@ -20,7 +20,7 @@ import {
   ROW_CONFIG_SLOT,
   pageModeOf,
 } from '../plugin-page-config.js'
-import { analysisEnabledOf, notificationsEnabledOf, sectionSetOp, settingsOfSection, summaryTextOf } from '../settings-card.js'
+import { analysisEnabledOf, notificationSettingsOf, notificationsEnabledOf, sectionSetOp, settingsOfSection, summaryTextOf } from '../settings-card.js'
 
 describe('pageModeOf（page 渲染模式归约）', () => {
   it('非 page 视图 → summary（含 undefined/null props）', () => {
@@ -101,6 +101,18 @@ describe('analysisEnabledOf（缺省 true 与 host Schema 默认一致）', () =
   })
 })
 
+describe('notificationSettingsOf（通知细项解析）', () => {
+  it('缺省值 / 部分字段 / 非法值逐项回退', () => {
+    expect(notificationSettingsOf(undefined)).toEqual({
+      enabled: true, onSuccess: true, onFailure: false, onAborted: false,
+      onStarted: true, startedThresholdMs: 30_000, debounceMs: 2_000,
+    })
+    expect(notificationSettingsOf({ notifications: { enabled: false, onStarted: false, debounceMs: 500 } })).toMatchObject({
+      enabled: false, onStarted: false, debounceMs: 500, onSuccess: true,
+    })
+  })
+})
+
 describe('notificationsEnabledOf（缺省 true 与 host Schema 默认一致）', () => {
   it('缺省/非对象/非布尔 → true；显式 false → false', () => {
     expect(notificationsEnabledOf(undefined)).toBe(true)
@@ -149,6 +161,12 @@ describe('sectionSetOp（整段根 set：保留未编辑字段）', () => {
       defaultConnection: '', connections: [], analysisEnabled: true, notificationsEnabled: false,
     })
     expect(op.value.notifications).toEqual({ enabled: false, debounceMs: 2_000 })
+  })
+
+  it('显式完整 notifications 时整体写回', () => {
+    const notifications = { enabled: false, onSuccess: false, onFailure: true, onAborted: false, onStarted: false, startedThresholdMs: 60_000, debounceMs: 1_000 }
+    const op = sectionSetOp(undefined, { defaultConnection: '', connections: [], analysisEnabled: true, notifications })
+    expect(op.value.notifications).toEqual(notifications)
   })
 })
 

@@ -26,7 +26,7 @@
 
 ```text
 lint / typecheck / test / build 通过
-485 tests
+487 tests
 ```
 
 ## P0 / P1（已完成）
@@ -62,10 +62,10 @@ lint / typecheck / test / build 通过
 - 当前 2 秒内完成合并；
 - 更长窗口/“等全部完成再通知”需要显式策略，不能默认等待全部，避免长构建阻塞。
 
-### 3. 通知配置 UI（部分完成）
+### 3. 通知配置 UI（大部分完成）
 
-- 插件页已暴露 `notifications.enabled` 开关；
-- 成功/取消/开始阈值/debounce 仍只能改配置 YAML；
+- 插件页已暴露总开关、成功、失败、取消、开始；
+- 开始阈值/debounce 仍只能改配置 YAML；
 - 与 `analysis.enabled` 同源。
 
 ## 其他已知缺口
