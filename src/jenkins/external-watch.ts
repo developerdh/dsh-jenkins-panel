@@ -28,6 +28,17 @@ export interface ExternalWatch {
   scan(): Promise<number>
 }
 
+/** 从 ParametersAction 还原构建参数（外部构建没有触发工具入参）。 */
+export function buildParamsOf(info: BuildInfo | null | undefined): Record<string, unknown> {
+  const params: Record<string, unknown> = {}
+  for (const action of info?.actions ?? []) {
+    for (const p of action.parameters ?? []) {
+      if (typeof p.name === 'string' && p.name !== '') params[p.name] = p.value
+    }
+  }
+  return params
+}
+
 function statusOf(info: BuildInfo): TriggerStatus {
   if (info.building === true) return 'running'
   if (info.result === 'FAILURE') return 'fail'
@@ -78,18 +89,33 @@ export function createExternalWatch(options: ExternalWatchOptions): ExternalWatc
     running = true
     let imported = 0
     try {
-      // 历史记录/本次升级前的记录没有 triggerUser：按批次回填（外部扫描顺带做，最多 20 条/轮）
+      // 历史记录/本次升级前的记录没有 triggerUser 或外部记录没有 params：按批次回填（最多 20 条/轮）
       const missing = options.registry.all
-        .filter((record) => record.triggerUser === undefined && record.buildNumber !== undefined && record.buildNumber > 0)
+        .filter((record) =>
+          record.buildNumber !== undefined &&
+          record.buildNumber > 0 &&
+          (record.triggerUser === undefined ||
+            (record.source === 'external' && Object.keys(record.params).length === 0)),
+        )
         .slice(0, 20)
       for (const record of missing) {
         try {
           const client = await options.getClient(record.connection)
-          const user = triggerUserOf(await client.getBuildInfo(record.jobName, record.buildNumber))
-          if (user !== undefined) {
+          const details = await client.getBuildInfo(record.jobName, record.buildNumber)
+          let changed = false
+          const user = triggerUserOf(details)
+          if (user !== undefined && record.triggerUser !== user) {
             record.triggerUser = user
-            await options.registry.save()
+            changed = true
           }
+          if (record.source === 'external' && Object.keys(record.params).length === 0) {
+            const params = buildParamsOf(details)
+            if (Object.keys(params).length > 0) {
+              record.params = params
+              changed = true
+            }
+          }
+          if (changed) await options.registry.save()
         } catch {
           // 单条回填失败不影响扫描
         }
@@ -114,18 +140,20 @@ export function createExternalWatch(options: ExternalWatchOptions): ExternalWatc
             if (build.building === true) continue
             if (build.timestamp !== undefined && Date.now() - build.timestamp < EXTERNAL_GRACE_MS) continue
             const status = statusOf(build)
-            let triggerUser: string | undefined
+            let details: BuildInfo | undefined
             try {
-              triggerUser = triggerUserOf(await client.getBuildInfo(group.jobName, build.number))
+              details = await client.getBuildInfo(group.jobName, build.number)
             } catch {
-              // 触发用户只是展示信息，取不到不阻断补录
+              // 详情只用于用户/参数展示，取不到仍按汇总补录
             }
+            const triggerUser = triggerUserOf(details)
+            const params = buildParamsOf(details)
             const record = await options.registry.recordTrigger({
               connection: group.connection,
               jobName: group.jobName,
               displayName: group.displayName,
               buildNumber: build.number,
-              params: {},
+              params,
               sessionId: EXTERNAL_SESSION_ID,
               workspaceId: group.workspaceId,
               workspaceName: group.workspaceName,
@@ -157,6 +185,7 @@ export function createExternalWatch(options: ExternalWatchOptions): ExternalWatc
   return {
     start(): void {
       if (timer !== undefined) return
+      void scan()
       timer = setInterval(() => { void scan() }, Math.max(10_000, options.intervalMs))
       timer.unref?.()
     },

@@ -82,6 +82,7 @@ export interface JenkinsCause {
 export interface JenkinsAction {
   _class?: string
   causes?: JenkinsCause[]
+  parameters?: Array<{ name?: string; value?: unknown }>
 }
 
 export interface BuildInfo {
