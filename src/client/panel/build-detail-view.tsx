@@ -618,6 +618,10 @@ export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDel
                 {entry.source === 'external' ? '外部构建' : entry.agent === 'subagent' ? '子任务' : '主会话'}
               </span>
             </div>
+            <div className="jenkins_originRow">
+              <span className="jenkins_originKey">触发用户</span>
+              <span className="jenkins_originValue">{buildTriggerLabel(info) ?? '未记录'}</span>
+            </div>
             {entry.triggerSessionId && (
               <>
                 <div className="jenkins_originRow">
