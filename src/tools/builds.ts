@@ -140,7 +140,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
   return [
     defineTool({
       name: 'jenkins_build_delegate',
-      description: '主 agent 新建 Jenkins 构建的默认且首选入口：交给独立 subagent，子 agent 内部 trigger(mode=wait) + wait + 失败日志分析，构建上下文不污染主会话。主 agent 不应直接调用 jenkins_build_trigger。需要 subagent 服务已接线。',
+      description: '主 agent 新建 Jenkins 构建的默认且首选入口：交给独立 subagent，子 agent 内部 trigger(mode=wait) + wait + 失败日志分析，构建上下文不污染主会话。调用成功后必须立即结束本轮，等待 subagent 完成通知，不要调用 wait/jenkins_build_wait/sleep。需要 subagent 服务已接线。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径（多候选时由子 agent 停下询问）', required: true },
@@ -152,13 +152,19 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         if (deps.startBuildSubagent === undefined) throw new Error('subagent 服务未接线，无法创建 build subagent')
         if (exec.agent === undefined) throw new Error('当前工具调用没有 agent，无法创建 subagent')
         if (typeof args.jobName !== 'string' || args.jobName === '') throw new Error('需要 jobName')
+        ensureAsyncBuildPrompt(exec.agent)
         const child = await deps.startBuildSubagent({
           connection: args.connection,
           jobName: args.jobName,
           parameters: args.parameters,
           name: args.name,
         }, exec.agent, exec.signal)
-        return asJson({ subagent: child.name, childId: child.childId, nextAction: 'end_turn_wait_for_subagent_result' })
+        return asJson({
+          subagent: child.name,
+          childId: child.childId,
+          nextAction: 'end_turn_wait_for_subagent_result',
+          notice: 'subagent 已创建。请立即结束本轮，等待 subagent 完成通知；不要调用通用 wait、jenkins_build_wait 或 sleep。',
+        })
       },
     }),
 
