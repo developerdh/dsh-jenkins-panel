@@ -39,6 +39,44 @@ export function buildParamsOf(info: BuildInfo | null | undefined): Record<string
   return params
 }
 
+/** 回填历史记录缺失的 Jenkins 触发用户/外部构建参数（启动/扫描共用）。 */
+export async function backfillTriggerMeta(
+  registry: TriggerRegistry,
+  getClient: (connection?: string) => Promise<JenkinsClient>,
+  limit = 20,
+): Promise<void> {
+  const missing = registry.all
+    .filter((record) =>
+      record.buildNumber !== undefined &&
+      record.buildNumber > 0 &&
+      (record.triggerUser === undefined ||
+        (record.source === 'external' && Object.keys(record.params).length === 0)),
+    )
+    .slice(0, limit)
+  for (const record of missing) {
+    try {
+      const client = await getClient(record.connection)
+      const details = await client.getBuildInfo(record.jobName, record.buildNumber)
+      let changed = false
+      const user = triggerUserOf(details)
+      if (user !== undefined && record.triggerUser !== user) {
+        record.triggerUser = user
+        changed = true
+      }
+      if (record.source === 'external' && Object.keys(record.params).length === 0) {
+        const params = buildParamsOf(details)
+        if (Object.keys(params).length > 0) {
+          record.params = params
+          changed = true
+        }
+      }
+      if (changed) await registry.save()
+    } catch {
+      // 单条回填失败不影响扫描/启动
+    }
+  }
+}
+
 function statusOf(info: BuildInfo): TriggerStatus {
   if (info.building === true) return 'running'
   if (info.result === 'FAILURE') return 'fail'
@@ -89,37 +127,8 @@ export function createExternalWatch(options: ExternalWatchOptions): ExternalWatc
     running = true
     let imported = 0
     try {
-      // 历史记录/本次升级前的记录没有 triggerUser 或外部记录没有 params：按批次回填（最多 20 条/轮）
-      const missing = options.registry.all
-        .filter((record) =>
-          record.buildNumber !== undefined &&
-          record.buildNumber > 0 &&
-          (record.triggerUser === undefined ||
-            (record.source === 'external' && Object.keys(record.params).length === 0)),
-        )
-        .slice(0, 20)
-      for (const record of missing) {
-        try {
-          const client = await options.getClient(record.connection)
-          const details = await client.getBuildInfo(record.jobName, record.buildNumber)
-          let changed = false
-          const user = triggerUserOf(details)
-          if (user !== undefined && record.triggerUser !== user) {
-            record.triggerUser = user
-            changed = true
-          }
-          if (record.source === 'external' && Object.keys(record.params).length === 0) {
-            const params = buildParamsOf(details)
-            if (Object.keys(params).length > 0) {
-              record.params = params
-              changed = true
-            }
-          }
-          if (changed) await options.registry.save()
-        } catch {
-          // 单条回填失败不影响扫描
-        }
-      }
+      await backfillTriggerMeta(options.registry, options.getClient)
+
 
       for (const group of groupsOf(options.registry.all)) {
         try {

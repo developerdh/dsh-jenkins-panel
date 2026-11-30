@@ -30,7 +30,7 @@ import {
 import { clientFor, createConnectionRegistry, listConnections, type JenkinsConnectionMeta } from './jenkins/connection.js'
 import { createFailureAnalysis, type AnalysisAgentLike } from './jenkins/failure-analysis.js'
 import { createBuildNotifications } from './jenkins/notifications.js'
-import { createExternalWatch } from './jenkins/external-watch.js'
+import { backfillTriggerMeta, createExternalWatch } from './jenkins/external-watch.js'
 import { migrateLegacyDataDir } from './jenkins/legacy-migration.js'
 import { createTriggerRegistry, registryFile, type TriggerRecord } from './jenkins/registry.js'
 import { resolveWorkspaceIdOfSession, type WorkspaceRegistryLike } from './jenkins/workspace-resolve.js'
@@ -312,6 +312,7 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
   ctx.effect(() => {
     triggerRegistry.start()
     notifierRef.current?.start()
+    void backfillTriggerMeta(triggerRegistry, getClient)
     externalWatch?.start()
     void externalWatch?.scan()
     return () => {
