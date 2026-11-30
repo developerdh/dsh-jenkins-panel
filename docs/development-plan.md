@@ -46,7 +46,7 @@ lint / typecheck / test / build 通过
 - subagent 构建模式与 wait；
 - trigger 的 `mode=async|wait|fire` 与 `analyze` 开关；
 - 通知离线 pending + 限次重试；
-- 面板默认当前会话 + 直接 subagent；有在途构建时每 5s 强制刷新 Jenkins；真实来源短 ID、外部/subagent 标识；
+- 面板默认当前会话 + 直接 subagent；有在途构建时每 5s 强制刷新 Jenkins；真实来源标题/ID、外部/subagent 标识；
 - 参数入口脱敏。
 
 ## P2（未实现）

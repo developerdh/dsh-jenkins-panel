@@ -62,6 +62,8 @@ export interface BuildDetailEntry {
   source?: 'conversation' | 'external'
 }
 
+export type SessionTitleOf = (id?: string) => string | undefined
+
 export interface BuildDetailViewProps {
   entry: BuildDetailEntry
   sessionId?: string
@@ -70,6 +72,8 @@ export interface BuildDetailViewProps {
   onBack: () => void
   /** 就地删除失效记录后回调（宿主据此触发总览重拉，避免返回后仍看到已删行） */
   onRecordDeleted?: () => void
+  /** sessionId → 人类可读标题（缺省只展示 ID） */
+  sessionTitleOf?: SessionTitleOf
 }
 
 export type BuildOp = 'retry' | 'cancel' | 'forceCancel' | 'delete'
@@ -307,7 +311,7 @@ export function GoneNotice({ info, onDelete, busy }: GoneNoticeProps) {
   )
 }
 
-export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDeleted }: BuildDetailViewProps) {
+export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDeleted, sessionTitleOf }: BuildDetailViewProps) {
   const { connection, jobName, buildNumber, displayName, recordId } = entry
   const [info, setInfo] = useState<BuildInfo | null>(null)
   /** Jenkins server clock - browser clock; live elapsed must not trust the browser clock. */
@@ -607,16 +611,28 @@ export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDel
               </span>
             </div>
             {entry.triggerSessionId && (
-              <div className="jenkins_originRow">
-                <span className="jenkins_originKey">会话 ID</span>
-                <code className="jenkins_originValue jenkins_originId">{entry.triggerSessionId}</code>
-              </div>
+              <>
+                <div className="jenkins_originRow">
+                  <span className="jenkins_originKey">会话</span>
+                  <span className="jenkins_originValue">{sessionTitleOf?.(entry.triggerSessionId) ?? '未命名会话'}</span>
+                </div>
+                <div className="jenkins_originRow">
+                  <span className="jenkins_originKey">会话 ID</span>
+                  <code className="jenkins_originValue jenkins_originId">{entry.triggerSessionId}</code>
+                </div>
+              </>
             )}
             {entry.parentSessionId && (
-              <div className="jenkins_originRow">
-                <span className="jenkins_originKey">父会话 ID</span>
-                <code className="jenkins_originValue jenkins_originId">{entry.parentSessionId}</code>
-              </div>
+              <>
+                <div className="jenkins_originRow">
+                  <span className="jenkins_originKey">父会话</span>
+                  <span className="jenkins_originValue">{sessionTitleOf?.(entry.parentSessionId) ?? '未命名会话'}</span>
+                </div>
+                <div className="jenkins_originRow">
+                  <span className="jenkins_originKey">父会话 ID</span>
+                  <code className="jenkins_originValue jenkins_originId">{entry.parentSessionId}</code>
+                </div>
+              </>
             )}
           </div>
         )}
