@@ -154,8 +154,9 @@ export function createExternalWatch(options: ExternalWatchOptions): ExternalWatc
               record.jobName === group.jobName &&
               record.buildNumber === build.number,
             )) continue
-            // 构建刚结束的 90 秒内不补录：插件触发记录可能还没落盘。
-            if (build.building === true) continue
+            // 构建刚开始的 90 秒内不补录：插件触发记录可能还没落盘。
+            // 但 building 本身不能跳过——Jenkins UI 触发的在途外部构建也要出现在面板，
+            // 之后由 registry 的 in-flight 轮询更新终态。
             if (build.timestamp !== undefined && Date.now() - build.timestamp < EXTERNAL_GRACE_MS) continue
             const status = statusOf(build)
             let details: BuildInfo | undefined
