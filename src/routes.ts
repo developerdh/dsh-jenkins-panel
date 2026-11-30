@@ -19,6 +19,8 @@ import type { ConnectionRegistry, ConnectionSummary, JenkinsConnectionMeta } fro
 import type { SavedSettings } from './jenkins/settings.js'
 import type { TriggerRegistry, TriggerStatus } from './jenkins/registry.js'
 import { UNKNOWN_WORKSPACE_ID } from './jenkins/registry.js'
+import { buildParamsOf } from './jenkins/external-watch.js'
+import { triggerUserOf } from './jenkins/cause.js'
 import type { BuildResult } from './jenkins/types.js'
 import { resolveJobPath } from './tools/shared.js'
 
@@ -142,6 +144,29 @@ function dispatch(method: string, body: RouteBody, deps: JenkinsRoutesDeps): Pro
           limit: asInt(body.limit),
           offset: asInt(body.offset),
         })
+        // 显示兜底：历史/外部记录缺 triggerUser / 构建参数时，按当前页就地补一次。
+        // 后台扫描也应做同样的事；这里保证即使后台扫描未启动，面板刷新也能显示。
+        let metaChanged = false
+        const pending = result.records
+          .filter((record) => record.metaResolved !== true && record.buildNumber !== undefined && record.buildNumber > 0)
+          .slice(0, 10)
+        for (const record of pending) {
+          try {
+            const client = await deps.getClient(record.connection)
+            const details = await client.getBuildInfo(record.jobName, record.buildNumber as number)
+            record.metaResolved = true
+            metaChanged = true
+            const user = triggerUserOf(details)
+            if (user !== undefined && record.triggerUser !== user) record.triggerUser = user
+            if (record.source === 'external' && Object.keys(record.params).length === 0) {
+              const params = buildParamsOf(details)
+              if (Object.keys(params).length > 0) record.params = params
+            }
+          } catch {
+            // 单条失败不阻断列表
+          }
+        }
+        if (metaChanged) await deps.triggerRegistry.save()
         // 每条记录带「工作区显示名」：实时名优先（改名联动）→ 触发时快照兜底 → 未知工作区
         const records = result.records.map((r) => ({
           ...r,

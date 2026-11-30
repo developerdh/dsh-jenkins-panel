@@ -57,7 +57,8 @@ export async function backfillTriggerMeta(
     try {
       const client = await getClient(record.connection)
       const details = await client.getBuildInfo(record.jobName, record.buildNumber)
-      let changed = false
+      let changed = record.metaResolved !== true
+      record.metaResolved = true
       const user = triggerUserOf(details)
       if (user !== undefined && record.triggerUser !== user) {
         record.triggerUser = user
@@ -173,6 +174,7 @@ export function createExternalWatch(options: ExternalWatchOptions): ExternalWatc
             })
             record.status = status
             if (triggerUser !== undefined) record.triggerUser = triggerUser
+            record.metaResolved = true
             record.rawResult = build.result
             record.statusUpdatedAt = Date.now()
             if (build.timestamp !== undefined) record.triggeredAt = build.timestamp

@@ -67,6 +67,8 @@ export interface TriggerRecord {
   source: 'conversation' | 'external'
   /** Jenkins 触发用户/原因（由 build actions[].causes 补全；展示用） */
   triggerUser?: string
+  /** 本次回填是否已尝试（避免无 cause 的记录反复请求） */
+  metaResolved?: boolean
   /** Jenkins 原始 result（最近一次状态刷新所见；UNSTABLE 区分与失败自动分析的触发依据） */
   rawResult?: BuildResult
   /** 失败自动分析推送状态（failure-analysis.ts 维护；undefined = 旧记录，视为 not_analyzed） */
