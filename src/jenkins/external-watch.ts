@@ -47,6 +47,7 @@ export async function backfillTriggerMeta(
 ): Promise<void> {
   const missing = registry.all
     .filter((record) =>
+      record.metaResolved !== true &&
       record.buildNumber !== undefined &&
       record.buildNumber > 0 &&
       (record.triggerUser === undefined ||
@@ -54,11 +55,11 @@ export async function backfillTriggerMeta(
     )
     .slice(0, limit)
   for (const record of missing) {
+    let changed = true
+    record.metaResolved = true
     try {
       const client = await getClient(record.connection)
       const details = await client.getBuildInfo(record.jobName, record.buildNumber)
-      let changed = record.metaResolved !== true
-      record.metaResolved = true
       const user = triggerUserOf(details)
       if (user !== undefined && record.triggerUser !== user) {
         record.triggerUser = user
@@ -73,7 +74,14 @@ export async function backfillTriggerMeta(
       }
       if (changed) await registry.save()
     } catch {
-      // 单条回填失败不影响扫描/启动
+      // 构建已被 Jenkins 清理（404）或瞬时失败：只记 metaResolved，避免每轮重复请求
+    }
+    if (changed) {
+      try {
+        await registry.save()
+      } catch {
+        // 写盘失败不影响扫描/启动
+      }
     }
   }
 }
