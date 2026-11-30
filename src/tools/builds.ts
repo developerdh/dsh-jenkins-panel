@@ -165,7 +165,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_trigger',
       description:
-        '触发Jenkins任务构建。**主 agent 不应直接调用**：新建构建请用 jenkins_build_delegate；只有 build subagent 内部使用 mode=wait + jenkins_build_wait。内部顺序：解析名称 → 现拉参数 → 校验/合并 → 触发；成功后写入触发记录。恒不等待、立即返回；禁止 sleep/轮询。',
+        '触发Jenkins任务构建。**主 agent 不应直接调用**：新建构建请用 jenkins_build_delegate；只有 build subagent 内部使用 mode=wait + jenkins_build_wait。直连触发后必须用 jenkins_build_wait({triggerId}) 等待，禁止通用 wait/sleep/轮询。内部顺序：解析名称 → 现拉参数 → 校验/合并 → 触发；成功后写入触发记录。恒不等待、立即返回。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径（多候选时停下询问）', required: true },
@@ -198,7 +198,6 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
           analyze,
         })
         ensureAsyncBuildPrompt(exec.agent)
-        ensureAsyncBuildPrompt(exec.agent)
         return asJson({
           ...(record === undefined ? {} : { triggerId: record.id }),
           ...(queueId === undefined ? {} : { queueId }),
@@ -212,7 +211,12 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
           nextAction: mode === 'fire'
             ? NEXT_ACTION_FIRE_AND_FORGET
             : notify ? NEXT_ACTION_WAIT_NOTIFICATION : NEXT_ACTION_NO_NOTIFICATION,
-          notice: triggerNotice(notify, mode === 'fire'),
+          ...(record !== undefined && !notify && mode !== 'fire'
+            ? { wait: { tool: 'jenkins_build_wait', arguments: { triggerId: record.id, timeoutMs: 1_800_000 } } }
+            : {}),
+          notice: notify
+            ? triggerNotice(true)
+            : '构建已异步触发；请立即调用 jenkins_build_wait({ triggerId }) 等待终态，不要使用通用 wait/sleep。',
         })
       },
     }),
@@ -396,7 +400,12 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
           nextAction: mode === 'fire'
             ? NEXT_ACTION_FIRE_AND_FORGET
             : notify ? NEXT_ACTION_WAIT_NOTIFICATION : NEXT_ACTION_NO_NOTIFICATION,
-          notice: triggerNotice(notify, mode === 'fire'),
+          ...(record !== undefined && !notify && mode !== 'fire'
+            ? { wait: { tool: 'jenkins_build_wait', arguments: { triggerId: record.id, timeoutMs: 1_800_000 } } }
+            : {}),
+          notice: notify
+            ? triggerNotice(true)
+            : '构建已异步触发；请立即调用 jenkins_build_wait({ triggerId }) 等待终态，不要使用通用 wait/sleep。',
         })
       },
     }),
