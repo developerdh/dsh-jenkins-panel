@@ -550,7 +550,6 @@ export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDel
   return (
     <div data-dsh-jenkins-panel-build-detail="">
       <div className="jenkins_buildHeaderRow">
-        <div className="jenkins_back" onClick={onBack}>‹ 返回</div>
         <div className="jenkins_buildTitle">
           <span>{displayName ?? jobName}</span>
           {connection && (
@@ -567,6 +566,7 @@ export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDel
             title={`构建状态：${buildStatusDotTitle({ building, queued, result })}`}
           />
         </div>
+        <div className="jenkins_back" onClick={onBack}>‹ 返回</div>
       </div>
       <div className="jenkins_detailHead">
         <div className="jenkins_detailTop">

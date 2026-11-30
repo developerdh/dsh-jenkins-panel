@@ -789,10 +789,12 @@ body[data-ds-dark-theme] {
 
 .jenkins_buildHeaderRow .jenkins_back {
   margin-bottom: 0; /* 与标题同行，去掉自身下边距 */
+  margin-left: auto; /* 靠右：全屏时不需要跨越整列到最左边 */
   flex: 0 0 auto;
 }
 
 .jenkins_buildTitle {
+  flex: 1 1 auto; /* 占据剩余宽度：超长标题在本列内省略，不把「返回」挤出可视区 */
   font-size: 16px;
   font-weight: 600;
   min-width: 0;
