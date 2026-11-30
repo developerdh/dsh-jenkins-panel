@@ -4,6 +4,7 @@
  * 以 source='external'、session='external' 补入总览；不发送通知、不做失败自动分析。
  */
 import type { JenkinsClient } from './client.js'
+import { triggerUserOf } from './cause.js'
 import type { BuildInfo } from './types.js'
 import type { TriggerRecord, TriggerRegistry, TriggerStatus } from './registry.js'
 import { UNKNOWN_WORKSPACE_ID } from './registry.js'
@@ -77,6 +78,23 @@ export function createExternalWatch(options: ExternalWatchOptions): ExternalWatc
     running = true
     let imported = 0
     try {
+      // 历史记录/本次升级前的记录没有 triggerUser：按批次回填（外部扫描顺带做，最多 20 条/轮）
+      const missing = options.registry.all
+        .filter((record) => record.triggerUser === undefined && record.buildNumber !== undefined && record.buildNumber > 0)
+        .slice(0, 20)
+      for (const record of missing) {
+        try {
+          const client = await options.getClient(record.connection)
+          const user = triggerUserOf(await client.getBuildInfo(record.jobName, record.buildNumber))
+          if (user !== undefined) {
+            record.triggerUser = user
+            await options.registry.save()
+          }
+        } catch {
+          // 单条回填失败不影响扫描
+        }
+      }
+
       for (const group of groupsOf(options.registry.all)) {
         try {
           const client = await options.getClient(group.connection)
@@ -96,6 +114,12 @@ export function createExternalWatch(options: ExternalWatchOptions): ExternalWatc
             if (build.building === true) continue
             if (build.timestamp !== undefined && Date.now() - build.timestamp < EXTERNAL_GRACE_MS) continue
             const status = statusOf(build)
+            let triggerUser: string | undefined
+            try {
+              triggerUser = triggerUserOf(await client.getBuildInfo(group.jobName, build.number))
+            } catch {
+              // 触发用户只是展示信息，取不到不阻断补录
+            }
             const record = await options.registry.recordTrigger({
               connection: group.connection,
               jobName: group.jobName,
@@ -111,6 +135,7 @@ export function createExternalWatch(options: ExternalWatchOptions): ExternalWatc
               agent: 'main',
             })
             record.status = status
+            if (triggerUser !== undefined) record.triggerUser = triggerUser
             record.rawResult = build.result
             record.statusUpdatedAt = Date.now()
             if (build.timestamp !== undefined) record.triggeredAt = build.timestamp

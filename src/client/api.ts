@@ -376,6 +376,8 @@ export interface TriggerRecord {
   queuePosition?: number
   queueTotal?: number
   source: 'conversation' | 'external'
+  /** Jenkins 触发用户/原因（列表展示） */
+  triggerUser?: string
   /** 触发工具执行者；旧记录缺省 */
   agent?: 'main' | 'subagent'
 }

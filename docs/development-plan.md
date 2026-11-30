@@ -26,7 +26,7 @@
 
 ```text
 lint / typecheck / test / build 通过
-500 tests
+501 tests
 ```
 
 ## P0 / P1（已完成）

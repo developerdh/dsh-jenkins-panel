@@ -531,6 +531,9 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild, se
                     {r.connection}
                   </span>
                   <VersionChip record={r} />
+                  {r.triggerUser !== undefined && (
+                    <span className="jenkins_userTag" title={`Jenkins 触发用户：${r.triggerUser}`}>{r.triggerUser}</span>
+                  )}
                   {r.workspaceName && (
                     <span className="jenkins_wsTag" title={r.workspaceName}>{r.workspaceName}</span>
                   )}
