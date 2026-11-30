@@ -254,6 +254,14 @@ export function buildJobLink(buildUrl?: string): string | undefined {
 }
 
 /** 构建记录失效（404）时的说明（文案不依赖任何探测结果，可在 404 当下立即渲染） */
+/** Jenkins 构建触发用户/原因：优先 UserIdCause，其次 cause shortDescription。 */
+export function buildTriggerLabel(info: BuildInfo | null): string | undefined {
+  const causes = info?.actions?.flatMap((action) => action.causes ?? []) ?? []
+  const user = causes.find((cause) => cause.userName !== undefined || cause.userId !== undefined)
+  if (user !== undefined) return user.userName ?? user.userId
+  return causes.map((cause) => cause.shortDescription).find((label): label is string => label !== undefined && label !== '')
+}
+
 export interface GoneBuildInfo {
   jobName: string
   buildNumber?: number

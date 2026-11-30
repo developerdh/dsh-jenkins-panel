@@ -111,6 +111,7 @@ POST 遇 403 时会自动尝试 Jenkins CSRF crumb 并以同一 session cookie �
 - subagent 在 `wait` 期间不会提前结束，主 agent 不会提前收到“子任务完成”；
 - 面板会优先从 subagent 的父会话解析工作区，失败时再从触发记录反推，避免子会话显示“未归属工作区 / 全部工作区”；
 - 总览默认只显示当前 DSH 会话及其直接 subagent 的构建；
+- 详情显示 Jenkins 构建触发用户（`actions[].causes` 的 `UserIdCause`，无用户时回退 cause 描述）；外部构建显示 Jenkins UI 用户，插件构建通常显示连接 Token 对应用户；
 - 记录显示真实来源：主会话标题、subagent 的父会话标题（缺省回退短 ID）和完整会话 ID；外部构建单独标识；
 - subagent 列表标签包含应用/分支；
 - 主 agent 新建构建默认必须使用 `jenkins_build_delegate`；例外直连时必须 `mode=wait` 并调用 `jenkins_build_wait(triggerId)`，禁止通用 wait/sleep。

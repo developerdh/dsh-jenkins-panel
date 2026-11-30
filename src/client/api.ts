@@ -94,6 +94,20 @@ export function searchJobs(connection: string, q: string, opts: ApiCallOptions =
 /* ── CLIENT-M2-06 构建详情域（build.* / workspace.*；契约见 docs §5 + src/routes.ts） ── */
 
 /** 构建信息（build.status / build.info；host 返回 Jenkins /api/json 原始 JSON，此处声明渲染所需字段） */
+export interface JenkinsCause {
+  _class?: string
+  shortDescription?: string
+  userId?: string
+  userName?: string
+  upstreamProject?: string
+  upstreamBuild?: number
+}
+
+export interface JenkinsAction {
+  _class?: string
+  causes?: JenkinsCause[]
+}
+
 export interface BuildInfo {
   number: number
   url: string
@@ -111,6 +125,7 @@ export interface BuildInfo {
   actions?: Array<{
     _class?: string
     parameters?: Array<{ name?: string; value?: unknown }>
+    causes?: JenkinsCause[]
   }>
 }
 
