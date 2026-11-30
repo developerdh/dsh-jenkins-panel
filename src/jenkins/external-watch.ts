@@ -11,8 +11,10 @@ import { UNKNOWN_WORKSPACE_ID } from './registry.js'
 
 export const EXTERNAL_SESSION_ID = 'dsh-jenkins-panel:external'
 const MAX_IMPORTS_PER_JOB = 20
-/** 给插件触发记录落盘留出时间，避免把刚触发的构建误判为外部。 */
-const EXTERNAL_GRACE_MS = 90_000
+/** 给插件触发记录落盘留出时间，避免把刚触发的构建误判为外部。
+ * 大部分服务 1 分钟内完成，90s 会让外部构建延迟到下一轮才可见；15s 足够覆盖记录落盘，
+ * 配合 queueId 去重进一步避免误判。 */
+const EXTERNAL_GRACE_MS = 15_000
 
 export interface ExternalWatchOptions {
   registry: TriggerRegistry
@@ -165,6 +167,9 @@ export function createExternalWatch(options: ExternalWatchOptions): ExternalWatc
             } catch {
               // 详情只用于用户/参数展示，取不到仍按汇总补录
             }
+            // 队列项 id 是比时间窗更强的去重键：插件触发的构建记录一定带 queueId。
+            if (details?.queueId !== undefined &&
+              options.registry.all.some((record) => record.queueId === details?.queueId)) continue
             const triggerUser = triggerUserOf(details)
             const params = buildParamsOf(details)
             const record = await options.registry.recordTrigger({

@@ -100,6 +100,8 @@ export interface BuildInfo {
   result?: BuildResult
   builtOn?: string
   actions?: JenkinsAction[]
+  /** 排队项 id（build.status 原始字段；用于和触发记录去重） */
+  queueId?: number
 }
 
 /** 构建阶段（Pipeline wfapi/describe；Freestyle 无阶段） */

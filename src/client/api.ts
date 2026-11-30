@@ -122,6 +122,7 @@ export interface BuildInfo {
    * Jenkins 原始 actions（含构建采用参数 ParametersAction.parameters，供「构建参数」展示）。
    * host 透传原始 JSON，故此处仅为渲染层声明；无参构建或缺省 latest 时可能缺省。
    */
+  queueId?: number
   actions?: Array<{
     _class?: string
     parameters?: Array<{ name?: string; value?: unknown }>
