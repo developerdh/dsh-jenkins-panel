@@ -208,6 +208,19 @@ describe('build_cancel / delete / retry', () => {
     expect('status' in value).toBe(false)
   })
 
+  it('retry 回退路径（未装 Rebuilder 插件）：记录回放参数 + 输出 mode', async () => {
+    const { bed, byName } = tools()
+    bed.client.getAllJobsRecursive = vi.fn(async () => JOBS)
+    bed.client.retryBuild = vi.fn(async () => ({
+      queueUrl: 'https://jenkins.example.com/queue/item/12/',
+      mode: 'parameters' as const,
+      params: { BRANCH: 'main' },
+    }))
+    const value = (await runTool(byName.get('jenkins_build_retry')!, { jobName: 'project/deploy' })) as Record<string, unknown>
+    expect(value).toEqual({ queueId: 12, mode: 'parameters' })
+    expect(bed.recordTrigger).toHaveBeenCalledWith(expect.objectContaining({ params: { BRANCH: 'main' } }))
+  })
+
   it('retry wait 已取消（用户要求）：硬传 wait 也不等待、不轮询', async () => {
     const { bed, byName } = tools()
     bed.client.getAllJobsRecursive = vi.fn(async () => JOBS)

@@ -303,6 +303,17 @@ describe('build.log.stream / build.retry / build.cancel / build.delete（增补�
     expect(res.payload).toMatchObject({ ok: true, value: { ok: true } })
   })
 
+  it('build.retry 回退路径（未装 Rebuilder 插件）给出可见归因，不误导成任务名错误', async () => {
+    const bed = bedWithJob()
+    bed.client.retryBuild = vi.fn(async () => ({ mode: 'parameters' as const }))
+    const res = await invoke(bed.route, 'POST', '/jenkins/api/build.retry', { jobName: 'deploy', buildNumber: 3 })
+    expect(bed.client.retryBuild).toHaveBeenCalledWith('project/deploy', 3)
+    expect(res.payload).toMatchObject({
+      ok: true,
+      value: { ok: true, message: expect.stringContaining('Rebuilder') },
+    })
+  })
+
   it('build.cancel stops a running build by buildNumber', async () => {
     const bed = bedWithJob()
     const res = await invoke(bed.route, 'POST', '/jenkins/api/build.cancel', { jobName: 'deploy', buildNumber: 5 })
@@ -477,9 +488,9 @@ describe('缺口补齐（body 校验 / 方法集契约）', () => {
     expect(empty.payload).toMatchObject({ ok: false, error: '未知路由方法：' })
   })
 
-  it('all 20 documented §5 POST methods dispatch to ok envelopes (方法集契约)', async () => {
+  it('§5 中除 settings.* 外的 20 个 POST method 均派发 ok 信封（方法集契约）', async () => {
     const bed = fullBed()
-    // docs/design/interface-and-data-model.md §5 路由表 20 个 POST method（含回流补的
+    // docs/design/interface-and-data-model.md §5 路由表（settings.* 另有专测）中的 20 个 POST method（含
     // build.log.stream / build.retry / build.cancel / build.delete 与 session.cwd）
     const cases: Array<[string, Record<string, unknown>]> = [
       ['triggered.list', { sessionId: 's1' }],

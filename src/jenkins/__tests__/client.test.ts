@@ -171,6 +171,63 @@ describe('Build 系列', () => {
     expect(seen[0].url).toBe('/job/job/build')
   })
 
+  it('retry 回退：/rebuild 404（未装 Rebuilder 插件）→ 读上次参数后 buildWithParameters 重新触发', async () => {
+    const seen: AxiosRequestConfig[] = []
+    const client = createClient((cfg) => {
+      seen.push(cfg)
+      // 插件缺失时 Stapler 的事实行为：/rebuild → 302 → /rebuild/ → 404（axios 跟随重定向后即 404）
+      if (cfg.url === '/job/folder/job/job/1/rebuild') throw httpError(404, cfg)
+      if (cfg.url === '/job/folder/job/job/1/api/json') {
+        return {
+          data: {
+            number: 1,
+            actions: [
+              { _class: 'hudson.model.CauseAction' },
+              {
+                _class: 'hudson.model.ParametersAction',
+                parameters: [
+                  { name: 'BRANCH', value: 'main' },
+                  { name: 'CRED', value: undefined }, // 无值项（凭据默认）不得重放
+                  { name: 'OVERRIDE', value: '' },
+                ],
+              },
+            ],
+          },
+        }
+      }
+      return { status: 201, headers: { location: `${U}/queue/item/9/` } }
+    })
+
+    const r = await client.retryBuild('folder/job', 1)
+    expect(r.mode).toBe('parameters')
+    expect(r.queueUrl).toBe(`${U}/queue/item/9/`)
+    expect(r.params).toEqual({ BRANCH: 'main', OVERRIDE: '' })
+    expect(seen.map((c) => c.url)).toEqual([
+      '/job/folder/job/job/1/rebuild',
+      '/job/folder/job/job/1/api/json',
+      '/job/folder/job/job/buildWithParameters',
+    ])
+    expect(seen[2].data).toBe('BRANCH=main&OVERRIDE=')
+  })
+
+  it('retry：/rebuild 可用时走插件路径、不回退', async () => {
+    const seen: AxiosRequestConfig[] = []
+    const client = createClient((cfg) => {
+      seen.push(cfg)
+      return { status: 302, headers: { location: `${U}/queue/item/7/` } }
+    })
+    const r = await client.retryBuild('job', 3)
+    expect(r).toEqual({ queueUrl: `${U}/queue/item/7/`, mode: 'rebuild' })
+    expect(seen.map((c) => c.url)).toEqual(['/job/job/3/rebuild'])
+  })
+
+  it('retry：非 404 失败不再静默回退（403 仍按 §7 映射）', async () => {
+    const client = createClient((cfg) => {
+      throw httpError(403, cfg)
+    })
+    await expect(client.retryBuild('job', 1)).rejects.toThrow('权限不足：当前用户无此操作权限')
+  })
+
   it('slices consoleText by tail / startLine+limit and reports totalLines', async () => {
     const lines = Array.from({ length: 1200 }, (_, i) => `line ${i}`)
     const text = `${lines.join('\n')}\n`
@@ -373,6 +430,17 @@ describe('实时日志增量（progressiveText）', () => {
     await client.getProgressiveLog('job', undefined, -5)
     expect(seen[0].url).toBe('/job/job/lastBuild/logText/progressiveText')
     expect(seen[0].params).toEqual({ start: 0 })
+  })
+
+  it('清理原始流噪声（console note / ANSI），nextStart 仍按原始字节 = X-Text-Size', async () => {
+    const ESC = '\u001b'
+    const client = createClient(() => ({
+      data: `[2026-12-09T02:52:12.380Z] ${ESC}[8mha:////4CfJ6yFAOWi+7AfR6el6Eq7NplGW3eI${ESC}[0m${ESC}[1;34m[Pipeline] cleanWs${ESC}[0m\n`,
+      headers: { 'x-text-size': '98765', 'x-more-data': 'true' },
+    }))
+    const out = await client.getProgressiveLog('job', 5)
+    expect(out.text).toBe('[2026-12-09T02:52:12.380Z] [Pipeline] cleanWs\n')
+    expect(out.nextStart).toBe(98765)
   })
 })
 

@@ -293,12 +293,24 @@ async function buildLogStream(body: RouteBody, deps: JenkinsRoutesDeps): Promise
   return client.getProgressiveLog(fullName, asInt(body.buildNumber), asInt(body.startByte) ?? 0)
 }
 
-/** build.retry：复用上次构建参数重跑（POST /rebuild，无 wait——面板触发后自行刷新状态） */
+/**
+ * build.retry：复用上次构建参数重跑（无 wait——面板触发后自行刷新状态）。
+ *
+ * 优先 Rebuilder 插件的 `/rebuild`；该端点 404（插件未装）时 client 会回退为
+ * 「读上次参数 + buildWithParameters 重新触发」，此处按实际走的路径给出可见反馈，
+ * 免得用户以为是「任务名写错」（用户报障）。
+ */
 async function buildRetry(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ ok: boolean; message: string }> {
   const client = await deps.getClient(body.connection)
   const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'))
-  await client.retryBuild(fullName, asInt(body.buildNumber))
-  return { ok: true, message: `已重试 ${fullName}` }
+  const result = await client.retryBuild(fullName, asInt(body.buildNumber))
+  return {
+    ok: true,
+    message:
+      result?.mode === 'parameters'
+        ? `该 Jenkins 未安装 Rebuilder 插件（/rebuild 不存在），已按上次构建参数重新触发 ${fullName}`
+        : `已重试 ${fullName}`,
+  }
 }
 
 /** build.cancel：排队中=取消排队（queueId 或按 jobName 查 queue.list），运行中=stop */

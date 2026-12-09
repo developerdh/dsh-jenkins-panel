@@ -22,6 +22,15 @@
 - 连接表单改为两列栅格（URL 独占整行）；新增/编辑连接时块内只保留表单。
 - 删除原「失败自动分析」独立卡片，其开关并入高级配置块。
 
+### 修复
+
+- 面板日志中 `[8mha:////<base64>` 噪声与 ANSI 转义：`progressiveText` 原始流现统一经
+  `sanitizeLogText` 清理，与 Jenkins 控制台纯文本视图一致。
+- 面板日志时间戳改为按本地时区显示（`[YYYY-MM-DD HH:mm:ss.SSS]`），与 Jenkins 控制台一致；
+  展示与「复制」同源。
+- 未安装 Rebuilder 插件的 Jenkins 上「重试」必失败并误报「任务名可能是路径」：`/rebuild` 返回
+  404 时改为读取上次构建参数、经 `buildWithParameters` 重新触发。
+
 ## [0.2.0-rc.1] - 2026-09-30
 
 ### 新增

@@ -174,26 +174,27 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_retry',
       description:
-        '重试Jenkins构建（复用上次构建参数，POST /rebuild；成功后写触发记录）。**恒不等待**，立即返回 { queueId? }（与 trigger 一致，wait 入口已取消）；构建状态后续可用 jenkins_build_status 查询。',
+        '重试Jenkins构建（复用上次构建参数，优先 POST /rebuild；该端点 404=目标 Jenkins 未装 Rebuilder 插件时，自动回退为「读上次参数 + buildWithParameters 重新触发」，mode=parameters）。**恒不等待**，立即返回 { queueId? }；构建状态后续可用 jenkins_build_status 查询。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径', required: true },
       },
-      output: { schema: { type: 'json', description: '{ queueId? }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ queueId?, mode? }' }, render: (_args, value) => textContent(value) },
       async execute(args, exec) {
         const client = await deps.getClient(args.connection)
         const { fullName, displayName } = await resolveJobPath(client, args.jobName)
-        const { queueUrl } = await client.retryBuild(fullName)
+        const { queueUrl, mode, params } = await client.retryBuild(fullName)
         const queueId = queueIdFromUrl(queueUrl)
-        // 用户要求：retry 同 trigger 取消 wait——恒不等待，重试即返回（buildNumber/status 不再输出）
+        // 用户要求：retry 同 trigger 取消 wait——恒不等待，重试即返回（buildNumber/status 不再输出）。
+        // 参数采样：回退路径（mode=parameters）能拿到回放参数，写进记录让总览显示真实参数。
         await recordTriggered(deps, exec, {
           connection: args.connection ?? deps.registry.defaultConnection,
           jobName: fullName,
           displayName: displayName ?? fullName,
           queueId,
-          params: {},
+          params: params ?? {},
         })
-        return asJson({ queueId })
+        return asJson({ queueId, mode: mode === 'parameters' ? mode : undefined })
       },
     }),
 

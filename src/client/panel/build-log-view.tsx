@@ -9,13 +9,16 @@
  *   「跟随中构建结束」自动翻回「关」，但**用户手动打开的开关不被自动停机覆盖**
  *   （终态构建手动开 → 按钮保持「开」、仅停止轮询，note 据实显示已结束）；
  * - 复制：navigator.clipboard 整段复制（失败静默）；失败高亮：[ERROR]/error 行标红
- *   （`.jenkins_logErr`），行号 `.jenkins_logLn`。
+ *   （`.jenkins_logErr`），行号 `.jenkins_logLn`；
+ * - 时间戳：Timestamper 把时间戳写进原始文本（UTC ISO），渲染前经 `localizeLogTimestamp`
+ *   转本地时区，与 Jenkins 控制台一致；展示与复制同源（用户报障：两边差 8 小时）。
  *
  * 日志请求契约 `logQueryFor` 为纯函数，可单测（tail 必带 tail；page 必带 start+limit）。
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { fetchBuildLog, fetchProgressiveLog, isNotFoundError, type LogOutput } from '../api.js'
+import { localizeLogTimestamp } from './log-time.js'
 
 /** 尾部分页页大小（验收：tail 默认尾部 200 行） */
 export const LOG_PAGE_SIZE = 200
@@ -190,6 +193,10 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
   // 剥离路由追加的分页提示行（`…（日志共 N 行…）`——面板有独立 note，不渲染进日志）
   const rawLines = (output?.log ?? '').split('\n')
   const lines = rawLines[rawLines.length - 1]?.startsWith('…（日志共') ? rawLines.slice(0, -1) : rawLines
+  // 时间戳本地化（用户报障：Timestamper 写进文本的是 UTC ISO，Jenkins 页面按本地时区渲染，
+  // 两边差 8 小时/格式不同）：只改行首前缀，展示与复制同源，避免「看到的」和「复制到的」不一致
+  const displayLines = lines.map(localizeLogTimestamp)
+  const hasTimestamps = displayLines.some((line, i) => line !== lines[i])
   const lineBase = view.kind === 'page' ? view.start : Math.max(0, totalLines - lines.length)
   // 完整日志链接：构建 URL + /console（如 …/job/…/1061/console）；buildUrl 缺省则无链接
   const consoleHref = buildUrl ? `${buildUrl.replace(/\/+$/, '')}/console` : undefined
@@ -197,8 +204,8 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
   const handleCopy = async () => {
     if (!output) return
     try {
-      // 只复制日志正文（与展示一致：剥离路由追加的「…（日志共 N 行…）」分页提示行）
-      await navigator.clipboard.writeText(lines.join('\n'))
+      // 只复制日志正文（与展示一致：剥离分页提示行、时间戳同样按本地时区）
+      await navigator.clipboard.writeText(displayLines.join('\n'))
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     } catch {
@@ -257,9 +264,10 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
             </a>
           </>
         )}
+        {hasTimestamps && '（时间戳按本地时区显示）'}
       </div>
       <pre className="jenkins_log" ref={logRef}>
-        {lines.map((line, i) => (
+        {displayLines.map((line, i) => (
           <div key={i} className={isErrorLine(line) ? 'jenkins_logLine jenkins_logErr' : 'jenkins_logLine'}>
             <span className="jenkins_logLn">{lineBase + i + 1}</span>
             {line || ' '}

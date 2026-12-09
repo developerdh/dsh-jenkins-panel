@@ -1,5 +1,5 @@
 /**
- * dsh-jenkins-panel host 入口（docs/design/architecture.md §2.1/§6）
+ * dsh-jenkins-panel host 入口（docs/design/architecture.md §2.1/§4）
  *
  * - `Config`：Schemastery Schema（defaultConnection/connections/panel/registry/analysis 五段，
  * 落地；连接名字符集由 `.pattern()` 校验，fail-loud）；
@@ -56,7 +56,7 @@ function profileDataDir(): string {
   return process.env.DSH_HOME ?? join(homedir(), '.dsh')
 }
 
-/** 插件配置形状（token 不入 Config；凭据走 ctx.credentials，见 architecture §6） */
+/** 插件配置形状（token 不入 Config；凭据走 ctx.credentials，见 architecture §4） */
 export interface ConfigShape {
   defaultConnection: string
   connections: JenkinsConnectionMeta[]
@@ -110,7 +110,7 @@ export const Config: Schema<ConfigShape> = Schema.object({
 })
 
 /**
- * 连接名大小写不敏感唯一校验（双重校验之二；architecture §6）。
+ * 连接名大小写不敏感唯一校验（双重校验之二；architecture §4）。
  * `prod` 与 `Prod` 视为重名（大小写不敏感唯一）——连接名参与凭据 ref 派生
  * （`JENKINS_TOKEN_<NAME>`，V4 方案 A）与 URL/conn.list，必须唯一。
  * @throws 发现重名时抛错，文案含全部重名清单（fail-loud，供用户修正）

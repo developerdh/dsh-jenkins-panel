@@ -1,5 +1,5 @@
 /**
- * 连接层（docs/design/architecture.md §2.2/§6、interface-and-data-model.md §2.1）
+ * 连接层（docs/design/architecture.md §2.2/§4、interface-and-data-model.md §2.1）
  *
  * 职责：
  * - 连接元数据 = 端点配置（name/url/username/timeout），**不含 token**；
@@ -20,7 +20,7 @@ import { credentialRef, type CredentialProvider } from '@deepseek-ai/dsh-credent
 
 import { JenkinsClient } from './client.js'
 
-/** 连接元数据 = 端点配置（token 不在此；凭据走 credential-ref，见 architecture §6） */
+/** 连接元数据 = 端点配置（token 不在此；凭据走 credential-ref，见 architecture §4） */
 export interface JenkinsConnectionMeta {
   name: string
   url: string

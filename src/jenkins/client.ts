@@ -34,6 +34,7 @@ import type {
   ViewInfo,
   WorkspaceInfo,
 } from './types.js'
+import { sanitizeLogText } from './log-text.js'
 
 /** 客户端构造参数（由 connection.ts 提供；不含配置/凭据来源） */
 export interface JenkinsClientOptions {
@@ -105,6 +106,16 @@ const DEFAULT_LOG_TAIL = 500
 const DEFAULT_MAX_DEPTH = 20
 /** build_history tree 范围上限（取全量后再状态过滤/切片） */
 const HISTORY_TREE_CAP = 500
+
+/**
+ * 判定 404。
+ * 用途：`POST /job/<…>/<n>/rebuild` 依赖 Rebuilder 插件；插件缺失时 Stapler 会先 302 到
+ * `/rebuild/` 再返回 404（axios 跟随重定向后拿到的就是 404）。该 404 与「任务名写错」无关，
+ * 不能直接抛给用户（见 retryBuild 的回退）。
+ */
+function isAxiosNotFound(err: unknown): boolean {
+  return axios.isAxiosError(err) && err.response?.status === 404
+}
 
 /** 判定 Jenkins 节点是否为文件夹（folder/multibranch 均为可下钻容器） */
 function isFolderLike(node: JobReference): boolean {
@@ -327,10 +338,12 @@ export class JenkinsClient {
 
   /** build_log：consoleText + 分页切片（startLine/limit/tail；缺省 tail=500） */
   async getBuildLog(jobName: string, buildNumber?: number, query: JenkinsLogQuery = {}): Promise<LogOutput> {
-    const text = await this.get<string>(
-      `${this.buildPath(jobName, buildNumber)}/consoleText`,
-      undefined,
-      `buildLog:${jobName}#${buildNumber ?? 'last'}`,
+    const text = sanitizeLogText(
+      await this.get<string>(
+        `${this.buildPath(jobName, buildNumber)}/consoleText`,
+        undefined,
+        `buildLog:${jobName}#${buildNumber ?? 'last'}`,
+      ),
     )
     const lines = text.split('\n')
     // 末尾换行产生的空串不计入行数（对齐 Jenkins console 展示）
@@ -366,6 +379,11 @@ export class JenkinsClient {
    * 只返回从 startByte 字节偏移起的新增文本；调用方把 nextStart 作为下次 start 续传，
    * moreData=false 即构建结束。配套路由透传（build.log.stream）与
    * 面板自动跟随（1~2s 轮询）。
+   *
+   * 注意：该端点返回的是**原始流**，含 console note（`\x1b[8mha:////<base64>`）与 ANSI 转义，
+   * 与 `/consoleText`（Web 控制台纯文本视图）不同——故此处统一过 `sanitizeLogText` 去噪，
+   * 否则面板/工具里会看到一长串 base64 噪声（用户报障）。字节偏移 `nextStart` 仍取原始
+   * `X-Text-Size`，不受清理影响。
    */
   async getProgressiveLog(jobName: string, buildNumber?: number, startByte = 0): Promise<JenkinsProgressiveLog> {
     const path = `${this.buildPath(jobName, buildNumber)}/logText/progressiveText`
@@ -375,7 +393,7 @@ export class JenkinsClient {
       const totalSize = Number.parseInt(headerValue(headers, 'x-text-size') ?? '0', 10)
       const moreData = headerValue(headers, 'x-more-data')?.toLowerCase() === 'true'
       return {
-        text: typeof res.data === 'string' ? res.data : '',
+        text: sanitizeLogText(typeof res.data === 'string' ? res.data : ''),
         nextStart: Number.isFinite(totalSize) ? totalSize : 0,
         moreData,
       }
@@ -420,15 +438,55 @@ export class JenkinsClient {
     return raw.allBuilds ?? []
   }
 
-  /** build_retry：复用上次构建参数重跑（POST /rebuild），返回队列 Location（供触发记录解析队列项） */
-  async retryBuild(jobName: string, buildNumber?: number): Promise<{ queueUrl?: string }> {
+  /**
+   * build_retry：复用上次构建参数重跑，返回队列 Location（供触发记录解析队列项）。
+   *
+   * 两条口径（契约 §4）：
+   * 1. 首选 `POST /job/<fullName>/<n>/rebuild`（Rebuilder 插件，服务端原样复用参数）；
+   * 2. **404 回退**（用户报障）：目标 Jenkins 常未安装 Rebuilder 插件，该端点不存在 → 404。
+   *    旧实现把这条 404 直接映射成「资源未找到——任务名可能是路径」，把「插件没装」误导成
+   *    「任务名写错」（面板点「重试」必现、且每次都是同一句）。现改为读该构建**实际采用的参数**
+   *    （actions.parameters），走 `buildWithParameters` 重新触发——语义仍是「复用上次参数重跑」。
+   *
+   * @returns mode = 'rebuild'（插件路径）| 'parameters'（回退重触发，params 为回放参数）
+   */
+  async retryBuild(
+    jobName: string,
+    buildNumber?: number,
+  ): Promise<{ queueUrl?: string; mode?: 'rebuild' | 'parameters'; params?: Record<string, unknown> }> {
     try {
       const res = await this.http.post(`${this.buildPath(jobName, buildNumber)}/rebuild`)
       const location = typeof res.headers?.location === 'string' ? res.headers.location : undefined
-      return { queueUrl: location }
+      return { queueUrl: location, mode: 'rebuild' }
     } catch (err) {
-      throw mapError(err, `retryBuild:${jobName}`)
+      if (!isAxiosNotFound(err)) throw mapError(err, `retryBuild:${jobName}`)
+      // 404 = /rebuild 不存在（未装 Rebuilder 插件）→ 按原参数重新触发
+      const params = await this.getBuildParameters(jobName, buildNumber)
+      const { queueUrl } = await this.triggerBuild(jobName, params)
+      return { queueUrl, mode: 'parameters', params }
     }
+  }
+
+  /**
+   * 读某次构建**实际采用**的参数（ParametersAction.parameters；原样取 value）。
+   *
+   * 无值项（undefined/null，如未被覆盖的 Credentials 参数）跳过——重放时留给任务默认值，
+   * 避免把凭据参数的空值显式塞回去。供 retryBuild 的 buildWithParameters 回退使用。
+   */
+  async getBuildParameters(jobName: string, buildNumber?: number): Promise<Record<string, unknown>> {
+    const info = await this.get<{
+      actions?: Array<{ parameters?: Array<{ name?: string; value?: unknown }> }>
+    }>(`${this.buildPath(jobName, buildNumber)}/api/json`, undefined, `buildParameters:${jobName}#${buildNumber ?? 'last'}`)
+    const out: Record<string, unknown> = {}
+    for (const action of info.actions ?? []) {
+      if (!Array.isArray(action?.parameters)) continue
+      for (const p of action.parameters) {
+        if (!p || typeof p.name !== 'string' || !p.name) continue
+        if (p.value === undefined || p.value === null) continue
+        out[p.name] = p.value
+      }
+    }
+    return out
   }
 
   /** build_cancel：停止构建 */
