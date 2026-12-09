@@ -1,7 +1,7 @@
 /**
  * e2e · 面板挂载（0.1.5：官方右侧栏页签）
  *
- * 验收点（docs/architecture.md §3.1/§3.2、CLIENT-M2-01~07）：
+ * 验收点（docs/design/architecture.md §3.1/§3.2）：
  * - 面板本体由**官方右侧栏页签 body** 承载（`div[data-dsh-jenkins-panel]` 出现在官方右列内），
  *   不再有 body 级自绘含块 / 独立 React root / resize-grip；
  * - 入口图标 `[data-dsh-jenkins-panel-entry]`（接入宿主 `sidebar.footer.action` 槽位，
@@ -10,7 +10,7 @@
  * - 几何：宽度/定位/resize handle 由官方列承担（插件不再自绘宽度、不写 `#root`）；
  * - 视图切换：总览/任务 tab；设置分区 `[data-dsh-jenkins-panel-settings]`（设置面板内）。
  *
- * 前置：dsh-jenkins-panel 已安装（FIN-M3-01）；未安装时首例给出明确失败信息。
+ * 前置：dsh-jenkins-panel 已安装；未安装时首例给出明确失败信息。
  */
 import { expect, test } from '@playwright/test'
 

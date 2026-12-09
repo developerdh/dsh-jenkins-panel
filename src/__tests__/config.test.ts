@@ -1,5 +1,5 @@
 /**
- * 配置 Schema 与 apply 双重校验单测（HOST-M1-05）
+ * 配置 Schema 与 apply 双重校验单测
  *
  * 覆盖：assertConnectionNamesUnique（大小写不敏感唯一，重名清单）、Config 默认值、
  * Schema .pattern() 字符集校验（非法字符/超长）、apply() fail-loud（重名抛错且不注册工具）。

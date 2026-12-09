@@ -20,7 +20,7 @@ import {
   ROW_CONFIG_SLOT,
   pageModeOf,
 } from '../plugin-page-config.js'
-import { analysisEnabledOf, sectionSetOp, settingsOfSection, summaryTextOf } from '../settings-card.js'
+import { analysisEnabledOf, DEFAULT_ADVANCED, sectionSetOp, settingsOfSection, summaryTextOf } from '../settings-card.js'
 
 describe('pageModeOf（page 渲染模式归约）', () => {
   it('非 page 视图 → summary（含 undefined/null props）', () => {
@@ -103,12 +103,12 @@ describe('analysisEnabledOf（缺省 true 与 host Schema 默认一致）', () =
 
 describe('sectionSetOp（整段根 set：保留未编辑字段）', () => {
   it('op 形状：set + 空 path（section 根）', () => {
-    const op = sectionSetOp(undefined, { defaultConnection: 'a', connections: [], analysisEnabled: true })
+    const op = sectionSetOp(undefined, { defaultConnection: 'a', connections: [], advanced: DEFAULT_ADVANCED })
     expect(op.op).toBe('set')
     expect(op.path).toEqual([])
   })
 
-  it('保留 section 其余字段（panel/registry），覆盖连接字段与 analysis.enabled', () => {
+  it('保留 section 其余字段（panel），覆盖连接字段与高级配置五项', () => {
     const section = {
       defaultConnection: 'old',
       connections: [{ name: 'old', url: 'https://old', timeout: 1 }],
@@ -119,26 +119,35 @@ describe('sectionSetOp（整段根 set：保留未编辑字段）', () => {
     const op = sectionSetOp(section, {
       defaultConnection: 'prod',
       connections: [{ name: 'prod', url: 'https://prod', timeout: 30_000 }],
-      analysisEnabled: false,
+      advanced: { enabled: false, tailLines: 500, pollIntervalMs: 5_000, maxPerSession: 500, ttlDays: 7 },
     })
     expect(op.value).toEqual({
       defaultConnection: 'prod',
       connections: [{ name: 'prod', url: 'https://prod', timeout: 30_000 }],
       panel: { defaultWidth: 560 },
-      registry: { maxPerSession: 200, ttlDays: 30, pollIntervalMs: 15_000 },
-      analysis: { enabled: false, tailLines: 100 },
+      registry: { maxPerSession: 500, ttlDays: 7, pollIntervalMs: 5_000 },
+      analysis: { enabled: false, tailLines: 500 },
     })
   })
 
-  it('section 缺席时以空对象为底（analysis 只含 enabled）', () => {
-    const op = sectionSetOp(undefined, { defaultConnection: '', connections: [], analysisEnabled: true })
-    expect(op.value).toEqual({ defaultConnection: '', connections: [], analysis: { enabled: true } })
+  it('section 缺席时以空对象为底（连接 + 完整高级配置）', () => {
+    const op = sectionSetOp(undefined, { defaultConnection: '', connections: [], advanced: DEFAULT_ADVANCED })
+    expect(op.value).toEqual({
+      defaultConnection: '',
+      connections: [],
+      analysis: { enabled: DEFAULT_ADVANCED.enabled, tailLines: DEFAULT_ADVANCED.tailLines },
+      registry: {
+        maxPerSession: DEFAULT_ADVANCED.maxPerSession,
+        ttlDays: DEFAULT_ADVANCED.ttlDays,
+        pollIntervalMs: DEFAULT_ADVANCED.pollIntervalMs,
+      },
+    })
   })
 })
 
 describe('summaryTextOf（view: summary 一行摘要）', () => {
   it('section 未知（form 缺席）→ 中性能力描述，不臆断连接数', () => {
-    expect(summaryTextOf(undefined)).toBe('管理 Jenkins 连接、默认连接与失败自动分析')
+    expect(summaryTextOf(undefined)).toBe('管理 Jenkins 连接、默认连接与高级配置')
   })
 
   it('无连接 → 「尚未配置连接」；有连接 → 数量 + 默认名 + 分析状态', () => {

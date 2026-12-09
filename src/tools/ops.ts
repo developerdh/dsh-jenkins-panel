@@ -1,14 +1,14 @@
 /**
- * 队列/工作空间/结构/连接工具（HOST-M1-07 + 连接枚举补充；docs §3 工具契约 + §4 REST 映射）
+ * 队列/工作空间/结构/连接工具（含连接枚举补充；接口文档 §3 工具契约 + §4 REST 映射）
  *
  * 9 个工具：jenkins_queue_list/cancel、jenkins_workspace_info/cleanup、
  * jenkins_folder_list/view_list/view_jobs、jenkins_connection_test、
  * jenkins_connection_list（连接清单枚举——无 connection 参数，枚举全部已配置连接）；
- * 与 M1-06 的 15 个合计覆盖 PRD §4.2 现有 23 个单连接工具（+ 连接枚举 1 个 = 24 个）。
+ * 与本文件合计 15 个工具覆盖既有 23 个单连接工具（+ 连接枚举 1 个 = 24 个）。
  *
  * 关键口径：
  * - `workspace_cleanup` **dry-run 默认 true**（doWipeOutWorkspace 破坏性操作，红线）；
- *   `days` 参数接受但暂不生效（对齐 HOST-M1-09 路由变更记录）；
+ * `days` 参数接受但暂不生效（对齐路由变更记录）；
  * - `connection_test` 不落配置、不返回凭据文本（ping 轻量请求，token 不进模型上下文/日志）；
  * - `connection_list` 复用 conn.list 同源数据源（listConnections 绑定：isDefault/hasToken）+ 叠加
  *   registry 端点 url（名称模糊时供模型判别环境；url 非敏感，凭据永不出），供模型先枚举连接名再

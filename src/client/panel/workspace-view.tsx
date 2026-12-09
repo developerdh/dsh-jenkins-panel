@@ -1,5 +1,5 @@
 /**
- * 工作空间子视图（CLIENT-M2-06 阶段 5；docs §5 workspace.info / workspace.cleanup）
+ * 工作空间子视图（接口文档 §5 workspace.info / workspace.cleanup）
  *
  * - `workspace.info`：路径/最后构建/可构建；排队中 → empty；
  * - 清理：dry-run **预览**（workspace.cleanup dryRun=true，不执行）→ 二次确认 →

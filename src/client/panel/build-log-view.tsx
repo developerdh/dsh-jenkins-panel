@@ -1,8 +1,8 @@
 /**
- * 构建日志子视图（CLIENT-M2-06 阶段 3；docs §5 build.log / build.log.stream 契约）
+ * 构建日志子视图（接口文档 §5 build.log / build.log.stream 契约）
  *
  * - tail/分段：`build.log` 强制 tail/limit（红线：禁全量拉取）；tail 模式默认尾部
- *   LOG_PAGE_SIZE=200 行（M2-06 验收口径）；分段 = start/limit 翻页回看（更早/更新/回到尾部）；
+ * LOG_PAGE_SIZE=200 行（验收口径）；分段 = start/limit 翻页回看（更早/更新/回到尾部）；
  * - 自动跟随：`build.log.stream` progressiveText 增量续传（1.5s 轮询）——先探针取
  *   X-Text-Size（start=huge 仅取头部，避免全量重拉），再按 nextStart 续传追加，
  *   moreData=false 停止；**面板 visible 门控**（0.1.5 起由宿主注入的 visible 布尔），关闭/折叠即停；
@@ -17,7 +17,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { fetchBuildLog, fetchProgressiveLog, isNotFoundError, type LogOutput } from '../api.js'
 
-/** 尾部分页页大小（M2-06 验收：tail 默认尾部 200 行） */
+/** 尾部分页页大小（验收：tail 默认尾部 200 行） */
 export const LOG_PAGE_SIZE = 200
 /** 自动跟随轮询间隔（契约 1~2s） */
 const FOLLOW_INTERVAL_MS = 1500

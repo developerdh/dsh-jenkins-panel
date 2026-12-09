@@ -1,12 +1,12 @@
 /**
- * dsh-jenkins-panel host 入口（docs/architecture.md §2.1/§6）
+ * dsh-jenkins-panel host 入口（docs/design/architecture.md §2.1/§6）
  *
  * - `Config`：Schemastery Schema（defaultConnection/connections/panel/registry/analysis 五段，
- *   HOST-M1-01 落地；连接名字符集由 `.pattern()` 校验，fail-loud）；
+ * 落地；连接名字符集由 `.pattern()` 校验，fail-loud）；
  * - `assertConnectionNamesUnique`：连接名**大小写不敏感唯一**校验（fail-loud，重名清单）；
- * - `apply()`（FIN-M3-01 完整接线）：① 唯一性校验 → ② `createConnectionRegistry`（M1-03）
+ * - `apply()`（完整接线）：① 唯一性校验 → ② `createConnectionRegistry`
  *   → ③ `clientFor` 绑定 → ④ 触发记录注册表（createTriggerRegistry，数据目录 = `$DSH_HOME`，
- *   见 HOST-M1-08 变更记录：ctx.baseDir 非标准键，profile 数据目录经 DSH_HOME 计算）
+ * 见变更记录：ctx.baseDir 非标准键，profile 数据目录经 DSH_HOME 计算）
  *   → ⑤ `registerJenkinsTools`（triggerRegistry 接线：build_trigger/retry 写总览记录）
  *   → ⑥ `registerJenkinsRoutes`（/jenkins/api/*：面板取数 + session.cwd 最佳努力接线）
  *   → ⑦ 设置持久化（0.2.0 存储归一：Config（profile patch）为唯一事实源，settings.json
@@ -23,8 +23,9 @@ import {
   archiveSettings,
   saveSettings,
   settingsFile,
-  writeConnectionsToConfig,
+  writeSettingsToConfig,
   type ConfigEditorFace,
+  type SettingsPayload,
 } from './jenkins/settings.js'
 
 import { clientFor, createConnectionRegistry, listConnections, type JenkinsConnectionMeta } from './jenkins/connection.js'
@@ -42,7 +43,7 @@ export const name = 'dsh-jenkins-panel'
  * - tools：@deepseek-ai/dsh-tools 提供的 ctx.tools（defineTool 注册表）
  * - credentials：@deepseek-ai/dsh-credentials 提供的 ctx.credentials（V4 方案 A：resolve(ref) 取 token）
  * - webServer：@deepseek-ai/dsh-host-webserver 提供的 ctx.webServer（/jenkins/api/* 路由；
- *   architecture §2.1 记 'http' 不存在，实测键为 webServer——HOST-M1-01 勘误）
+ * architecture §2.1 记 'http' 不存在，实测键为 webServer—— 勘误）
  * - sessions：@deepseek-ai/dsh-session 提供的 ctx.sessions（session.cwd 取当前会话工作目录）
  * - workspaceRegistry：@deepseek-ai/dsh-workspace 提供的 ctx.workspaceRegistry（工作区 id/名解析）
  * - agents：dsh core agent 注册表 ctx.agents（失败自动分析回推触发会话用；
@@ -50,7 +51,7 @@ export const name = 'dsh-jenkins-panel'
  */
 export const inject = ['tools', 'credentials', 'webServer', 'sessions', 'workspaceRegistry', 'agents']
 
-/** profile 数据目录（HOST-M1-08 口径：ctx.baseDir 非标准键；经 DSH_HOME 计算，与 dsh-home-paths 默认一致） */
+/** profile 数据目录（口径：ctx.baseDir 非标准键；经 DSH_HOME 计算，与 dsh-home-paths 默认一致） */
 function profileDataDir(): string {
   return process.env.DSH_HOME ?? join(homedir(), '.dsh')
 }
@@ -82,7 +83,7 @@ export const Config: Schema<ConfigShape> = Schema.object({
     Schema.object({
       // 连接名 = 凭据 ref 名派生的一部分（JENKINS_TOKEN_<NAME>，V4 方案 A），必须符合命名规范。
       // 注：schemastery 3.18.1 的 .pattern() 仅接受 RegExp（无自定义 message 参数），
-      // fail-loud 文案由 assertConnectionNamesUnique 与 Schema 校验共同承担（HOST-M1-01 勘误）。
+      // fail-loud 文案由 assertConnectionNamesUnique 与 Schema 校验共同承担（勘误）。
       name: Schema.string()
         .pattern(/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/)
         .required(),
@@ -162,12 +163,12 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
     ownPackageName: name,
     logger: (m) => console.log(`[dsh-jenkins-panel] ${m}`),
   })
-  let currentSettings = adopted
+  let currentSettings: SettingsPayload = adopted
   // ① 连接名双重校验：字符集（Config.pattern）+ 大小写不敏感唯一（均 fail-loud）
   assertConnectionNamesUnique(currentSettings.connections)
-  // ② 连接注册表构造（M1-03）：只含端点元数据（无 token），提供 resolve/has/reload
+  // ② 连接注册表构造：只含端点元数据（无 token），提供 resolve/has/reload
   const registry = createConnectionRegistry(currentSettings)
-  // ③ 客户端工厂绑定（M1-03 签名：clientFor(registry, credentials, name?)；无 token 抛 NoCredentialError）
+  // ③ 客户端工厂绑定（签名：clientFor(registry, credentials, name?)；无 token 抛 NoCredentialError）
   const getClient = (name?: string) => clientFor(registry, ctx.credentials, name)
   // ④ 工作区解析接线（V7 决策：工具/路由共用同一解析。P0-a 起不再依赖内存会话，见 jenkins/workspace-resolve.ts）
   const getSessionCwd = async (sessionId: string): Promise<string | undefined> => {
@@ -215,7 +216,7 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
       return undefined
     }
   }
-  // ⑥ 触发记录注册表（M1-08）：数据目录 = $DSH_HOME（HOST-M1-08 口径），file = $DSH_HOME/dsh-jenkins-panel/registry.json
+  // ⑥ 触发记录注册表：数据目录 = $DSH_HOME（口径），file = $DSH_HOME/dsh-jenkins-panel/registry.json
   //   analysis.enabled（默认开）双职责：注册表 watchAlways 常驻轮询（面板关闭也能发现失败）
   //   + 在途→fail 流转瞬间回调分析推送器（handleBuildFailed 指向后置赋值，轮询定时器晚于此生效）
   let handleBuildFailed: ((record: TriggerRecord) => Promise<void>) | undefined
@@ -226,16 +227,35 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
     pollIntervalMs: config.registry.pollIntervalMs,
     getClient,
     watchAlways: config.analysis.enabled,
-    onBuildFailed: config.analysis.enabled
-      ? (record) => (handleBuildFailed ? handleBuildFailed(record) : undefined)
-      : undefined,
+    onBuildFailed: (record) => (handleBuildFailed ? handleBuildFailed(record) : undefined),
   })
-  if (config.analysis.enabled) {
-    handleBuildFailed = createFailureAnalysis(triggerRegistry, {
-      getAgent,
-      tailLines: config.analysis.tailLines,
-    }).handle
+  /** 高级配置的生效值：持久化里缺席的字段回落 Config（旧 settings.json 只有连接二字段） */
+  const advancedOf = (settings: SettingsPayload) => ({
+    analysis: settings.analysis ?? config.analysis,
+    registry: settings.registry ?? config.registry,
+  })
+  /**
+   * 高级配置保存后**立即生效**（不等插件重载）：
+   * ① 按新 `tailLines` 重建失败分析 handler；② 更新注册表选项并按新 `pollIntervalMs`
+   * 重挂定时器（`start()` 内部先 `stop()`，在途记录与落盘数据不受影响）。
+   * 唯一代价：调小轮询间隔会让 Jenkins 请求量线性上升。
+   */
+  const applyRuntimeSettings = (settings: SettingsPayload): void => {
+    const advanced = advancedOf(settings)
+    handleBuildFailed = advanced.analysis.enabled
+      ? createFailureAnalysis(triggerRegistry, { getAgent, tailLines: advanced.analysis.tailLines }).handle
+      : undefined
+    triggerRegistry.updateOptions({
+      maxPerSession: advanced.registry.maxPerSession,
+      ttlDays: advanced.registry.ttlDays,
+      pollIntervalMs: advanced.registry.pollIntervalMs,
+      watchAlways: advanced.analysis.enabled,
+      onBuildFailed: (record) => (handleBuildFailed ? handleBuildFailed(record) : undefined),
+    })
+    triggerRegistry.start()
   }
+  // 初始生效值 = 收编后的设置（文件兜底模式下可能覆盖 Config 的高级配置）
+  applyRuntimeSettings(currentSettings)
   // ⑦ 轮询（在途记录状态流转）+ 每日 sweep；卸载时释放定时器
   ctx.effect(() => {
     triggerRegistry.start()
@@ -250,7 +270,7 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
     workspaceOf,
     listConnections: () => listConnections(registry, ctx.credentials),
   })
-  // ⑨ /jenkins/api/* 路由（HOST-M1-09）：面板取数；workspace='current' 解析当前工作区，conn.list 数据源 = listConnections 绑定
+  // ⑨ /jenkins/api/* 路由：面板取数；workspace='current' 解析当前工作区，conn.list 数据源 = listConnections 绑定
   registerJenkinsRoutes(ctx, {
     registry,
     getClient,
@@ -265,12 +285,15 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
         assertConnectionNamesUnique(next.connections)
         currentSettings = next
         registry.reload(next)
+        // 立即生效：连接注册表已 reload；高级配置按新值重挂轮询定时器与失败分析 handler。
+        // editor 可用时，随后的 Loader reconcile 会以 Config 为准再 apply 一次（幂等）。
+        applyRuntimeSettings(next)
         if (editor) {
           // 0.2.0 存储归一：持久化目标 = 插件 Config 条目（profile patch；经 ConfigEditor
           // 校验/持久化，普通字段会触发本插件重载重放 apply，新实例从 Config 读到 next）。
           // 不 await：路由响应先回、重载随后发生（重载会卸载本路由，await 可能中断 HTTP 响应）；
           // 写入失败兜底回写 JSON 文件（下次启动 adoptOrMigrateSaved 重试收编）。
-          void writeConnectionsToConfig(editor, name, next)
+          void writeSettingsToConfig(editor, name, next)
             .then(() => archiveSettings(file, (m) => console.log(`[dsh-jenkins-panel] ${m}`)))
             .catch(async (err) => {
               console.log(`[dsh-jenkins-panel] 配置写入 profile patch 失败（${messageOf(err)}），已内存生效；回退 JSON 文件持久化`)

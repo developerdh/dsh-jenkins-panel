@@ -1,5 +1,5 @@
 /**
- * 连接层（docs/architecture.md §2.2/§6、interface-and-data-model.md §2.1）
+ * 连接层（docs/design/architecture.md §2.2/§6、interface-and-data-model.md §2.1）
  *
  * 职责：
  * - 连接元数据 = 端点配置（name/url/username/timeout），**不含 token**；
@@ -12,7 +12,7 @@
  *   经 describe() 判 hasToken，永不暴露凭据值）。
  *
  * 连接名规范（`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$` + 大小写不敏感唯一）的 Schema 与
- * apply() 双重 fail-loud 校验归 HOST-M1-05；本层只做 refOf 派生（幂等），
+ * apply() 双重 fail-loud 校验归接线层；本层只做 refOf 派生（幂等），
  * refOf 输出恒以 `JENKINS_TOKEN_` 开头且仅含 [A-Z0-9_]，满足 credential-ref 文法
  * （credentialRef() 运行时校验，派生结果安全）。
  */
@@ -62,11 +62,11 @@ export interface ConnectionRegistry {
   /** 按名解析连接；缺省/空白走默认连接；未找到抛 UnknownConnectionError */
   resolve(name?: string): JenkinsConnectionMeta
   has(name: string): boolean
-  /** 运行时刷新（设置保存后调用，使新增/编辑/删除立即生效；CLIENT-M2-07 修复） */
+  /** 运行时刷新（设置保存后调用，使新增/编辑/删除立即生效） */
   reload(cfg: ConnectionRegistryConfig): void
 }
 
-/** 构造连接注册表（名称唯一性等双重校验由 HOST-M1-05 在 apply() 负责） */
+/** 构造连接注册表（名称唯一性等双重校验由 apply() 负责） */
 export function createConnectionRegistry(config: ConnectionRegistryConfig): ConnectionRegistry {
   let connections = [...config.connections]
   let defaultConnection = config.defaultConnection
@@ -105,7 +105,7 @@ export type CredentialDescriber = Pick<CredentialProvider, 'describe'>
  *
  * 签名说明（实现期）：architecture §2.2 记为 `clientFor(registry, name?)`（ctx 闭包捕获）；
  * 本实现将凭据面显式注入为第二参，签名 = `clientFor(registry, credentials, name?)`，
- * 调用方（M1-06/07/09）以 `clientFor(registry, ctx.credentials, name)` 使用。
+ * 调用方以 `clientFor(registry, ctx.credentials, name)` 使用。
  */
 export async function clientFor(
   registry: ConnectionRegistry,
@@ -133,7 +133,7 @@ export interface ConnectionSummary {
 
 /**
  * conn.list 数据源：逐连接 describe()（不暴露值）判 hasToken。
- * 供 CLIENT-M2-04 连接切换器与 HOST-M1-09 conn.list 路由复用。
+ * 供面板连接切换器与 conn.list 路由复用。
  */
 export async function listConnections(
   registry: ConnectionRegistry,

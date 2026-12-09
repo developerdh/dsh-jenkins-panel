@@ -1,5 +1,5 @@
 /**
- * host 路由单测（HOST-M1-09）：/jenkins/api/* 信封分发 + 16 method + /jenkins/api/file 媒体路由。
+ * host 路由单测：/jenkins/api/* 信封分发 + 16 method + /jenkins/api/file 媒体路由。
  * 覆盖：body 校验、triggered 过滤分页、conn.list 无敏感字段、build.log 缺省 tail=500 与超限提示、
  * file 白名单防路径穿越、session.cwd 接线、未知方法/非法 JSON/非 POST。
  */
@@ -279,7 +279,7 @@ describe('job.* / build.*', () => {
   })
 })
 
-describe('build.log.stream / build.retry / build.cancel / build.delete（CLIENT-M2-06 增补路由）', () => {
+describe('build.log.stream / build.retry / build.cancel / build.delete（增补路由）', () => {
   function bedWithJob() {
     const bed = createBed()
     bed.client.getAllJobsRecursive = vi.fn(async () => [{ name: 'deploy', fullName: 'project/deploy', url: 'u' }])
@@ -411,7 +411,7 @@ describe('/jenkins/api/file（产物下载媒体路由）', () => {
   })
 })
 
-describe('缺口补齐（FIN-M3-02：body 校验 / 方法集契约）', () => {
+describe('缺口补齐（body 校验 / 方法集契约）', () => {
   /** 可解析任务 + 全能力 bed（供 §5 方法集完整性断言） */
   function fullBed() {
     const bed = createBed({ getSessionCwd: async () => '/ws' })
@@ -479,7 +479,7 @@ describe('缺口补齐（FIN-M3-02：body 校验 / 方法集契约）', () => {
 
   it('all 20 documented §5 POST methods dispatch to ok envelopes (方法集契约)', async () => {
     const bed = fullBed()
-    // docs/interface-and-data-model.md §5 路由表 20 个 POST method（含回流补的
+    // docs/design/interface-and-data-model.md §5 路由表 20 个 POST method（含回流补的
     // build.log.stream / build.retry / build.cancel / build.delete 与 session.cwd）
     const cases: Array<[string, Record<string, unknown>]> = [
       ['triggered.list', { sessionId: 's1' }],
@@ -523,7 +523,7 @@ describe('缺口补齐（FIN-M3-02：body 校验 / 方法集契约）', () => {
   })
 })
 
-describe('settings.get / settings.update / conn.test inline（CLIENT-M2-07 修复）', () => {
+describe('settings.get / settings.update / conn.test inline', () => {
   it('settings.get returns the stored settings object', async () => {
     const bed = createBed()
     const stored = { defaultConnection: 'prod', connections: [{ name: 'prod', url: 'https://j.example.com', timeout: 30_000 }] }
@@ -553,6 +553,38 @@ describe('settings.get / settings.update / conn.test inline（CLIENT-M2-07 修�
     const res = await invoke(bed.route, 'POST', '/jenkins/api/settings.update', body)
     expect(res.payload).toMatchObject({ ok: true })
     expect(update).toHaveBeenCalledWith({ defaultConnection: 'prod', connections: [{ name: 'prod', url: 'https://j.example.com', timeout: 30_000 }] })
+  })
+
+  it('settings.update 携带高级配置并归一（越界钳制、小数取整）', async () => {
+    const bed = createBed()
+    const update = vi.fn(async () => {})
+    bed.deps.settings = { get: vi.fn(async () => ({ defaultConnection: '', connections: [] })), update }
+    const res = await invoke(bed.route, 'POST', '/jenkins/api/settings.update', {
+      defaultConnection: '',
+      connections: [],
+      analysis: { enabled: false, tailLines: 5000 },
+      registry: { maxPerSession: 3.4, ttlDays: 0, pollIntervalMs: 200 },
+    })
+    expect(res.payload).toMatchObject({ ok: true })
+    expect(update).toHaveBeenCalledWith({
+      defaultConnection: '',
+      connections: [],
+      analysis: { enabled: false, tailLines: 1000 },
+      registry: { maxPerSession: 10, ttlDays: 1, pollIntervalMs: 1000 },
+    })
+  })
+
+  it('settings.update 高级配置非法时不落库', async () => {
+    const bed = createBed()
+    const update = vi.fn(async () => {})
+    bed.deps.settings = { get: vi.fn(async () => ({ defaultConnection: '', connections: [] })), update }
+    const res = await invoke(bed.route, 'POST', '/jenkins/api/settings.update', {
+      defaultConnection: '',
+      connections: [],
+      analysis: { enabled: 'yes', tailLines: 10 },
+    })
+    expect(res.payload).toMatchObject({ ok: false, error: expect.stringContaining('analysis.enabled') })
+    expect(update).not.toHaveBeenCalled()
   })
 
   it('conn.test supports unsaved inline connection (url/token) without resolving by name', async () => {

@@ -1,5 +1,5 @@
 /**
- * 构建产物子视图（CLIENT-M2-06 阶段 4；docs §5 build.artifacts + /jenkins/api/file）
+ * 构建产物子视图（接口文档 §5 build.artifacts + /jenkins/api/file）
  *
  * - `build.artifacts` → `Artifact[]`（displayPath/fileName/relativePath）；
  * - 下载：`GET /jenkins/api/file?jobName&buildNumber&relativePath&connection`

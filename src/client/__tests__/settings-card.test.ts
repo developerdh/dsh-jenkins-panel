@@ -1,5 +1,5 @@
 /**
- * 设置卡片纯函数单测（CLIENT-M2-07 阶段 7）
+ * 设置卡片纯函数单测
  *
  * 覆盖：连接名校验（与 host Schema.pattern + assertConnectionNamesUnique **同源规则**）、
  * 表单整体校验（URL/新增 Token 必填/timeout 回落）、凭据 ref 预览（镜像 host refOf）、
@@ -9,12 +9,21 @@ import { describe, expect, it } from 'vitest'
 
 import { credentialRefOf } from '../api.js'
 import {
+  connectionBlockState,
   connectionKeyPreview,
   credentialCleanupPlan,
   credentialPreNote,
   credentialRemovalNote,
   credentialSourceLabel,
+  advancedOfSection,
+  advancedSummary,
+  DEFAULT_ADVANCED,
+  DEFAULT_FOLD_STATE,
+  isAdvancedDirty,
   sanitizeConnectionName,
+  settingsPayloadOf,
+  toAdvancedDraft,
+  validateAdvanced,
   validateConnectionName,
   validateSettingsForm,
 } from '../settings-card.js'
@@ -91,7 +100,7 @@ describe('credentialRefOf / connectionKeyPreview（镜像 host refOf，V4 方案
   })
 })
 
-describe('sanitizeConnectionName（CLIENT-M2-07 修复：名称输入白名单 + 截断）', () => {
+describe('sanitizeConnectionName（修复：名称输入白名单 + 截断）', () => {
   it('strips characters outside [A-Za-z0-9_-] and caps at 32', () => {
     expect(sanitizeConnectionName('prod')).toBe('prod')
     expect(sanitizeConnectionName('业务说明：-- ID,PID... SQL 脚本')).toBe('IDPIDSQL')
@@ -161,5 +170,121 @@ describe('credentialRemovalNote（unset 后复核：静默 no-op 不得说成已
       expect(note, `source=${String(source)}`).toContain('请自行清理')
       expect(note).toContain('JENKINS_TOKEN_TEST_ENV')
     }
+  })
+})
+
+/* ── 0.3.0 高级配置（两折叠块 + 草稿保存） ── */
+
+describe('advancedOfSection（容错取值：缺失回落 Schema 默认）', () => {
+  it('undefined / 非对象字段 → 全默认', () => {
+    expect(advancedOfSection(undefined)).toEqual(DEFAULT_ADVANCED)
+    expect(advancedOfSection({ analysis: 'x', registry: 42 })).toEqual(DEFAULT_ADVANCED)
+  })
+
+  it('逐项容错：合法取值生效，非法项各自回落默认', () => {
+    expect(
+      advancedOfSection({
+        analysis: { enabled: false, tailLines: 500 },
+        registry: { maxPerSession: 500, ttlDays: Number.NaN, pollIntervalMs: 5_000 },
+      }),
+    ).toEqual({ enabled: false, tailLines: 500, pollIntervalMs: 5_000, maxPerSession: 500, ttlDays: DEFAULT_ADVANCED.ttlDays })
+  })
+
+  it('旧 settings.json（只有连接字段）→ 全部默认，不会被误判为 0', () => {
+    const legacy = { defaultConnection: 'prod', connections: [] }
+    expect(advancedOfSection(legacy)).toEqual(DEFAULT_ADVANCED)
+  })
+})
+
+describe('validateAdvanced（整数 + 范围）', () => {
+  it('合法草稿 → 解析为数值', () => {
+    const res = validateAdvanced({ enabled: false, tailLines: '500', pollIntervalMs: '5000', maxPerSession: '500', ttlDays: '7' })
+    expect(res.error).toBeNull()
+    expect(res.value).toEqual({ enabled: false, tailLines: 500, pollIntervalMs: 5_000, maxPerSession: 500, ttlDays: 7 })
+  })
+
+  it('空值 / 小数 / 越界 → 阻止并给出字段名', () => {
+    const base = toAdvancedDraft(DEFAULT_ADVANCED)
+    expect(validateAdvanced({ ...base, tailLines: '' }).error).toContain('分析首拉行数')
+    expect(validateAdvanced({ ...base, pollIntervalMs: '12.5' }).error).toContain('整数')
+    expect(validateAdvanced({ ...base, ttlDays: '0' }).error).toContain('1–3650')
+    expect(validateAdvanced({ ...base, maxPerSession: '5' }).error).toContain('10–10000')
+    expect(validateAdvanced({ ...base, tailLines: '20000' }).error).toContain('1–1000')
+  })
+})
+
+describe('isAdvancedDirty（逐字段比较）', () => {
+  it('草稿 = 已保存 → 不脏', () => {
+    expect(isAdvancedDirty(toAdvancedDraft(DEFAULT_ADVANCED), DEFAULT_ADVANCED)).toBe(false)
+  })
+
+  it('任一字段（含开关）变化 → 脏', () => {
+    const draft = toAdvancedDraft(DEFAULT_ADVANCED)
+    expect(isAdvancedDirty({ ...draft, enabled: false }, DEFAULT_ADVANCED)).toBe(true)
+    expect(isAdvancedDirty({ ...draft, tailLines: '101' }, DEFAULT_ADVANCED)).toBe(true)
+    expect(isAdvancedDirty({ ...draft, ttlDays: '31' }, DEFAULT_ADVANCED)).toBe(true)
+  })
+
+  it('数字与字符串等价（"100" vs 100）不误判', () => {
+    expect(isAdvancedDirty({ ...toAdvancedDraft(DEFAULT_ADVANCED), tailLines: ' 100 ' }, DEFAULT_ADVANCED)).toBe(false)
+  })
+})
+
+describe('advancedSummary（块头摘要）', () => {
+  it('轮询按秒显示，分析开/关与 tail 一并呈现', () => {
+    expect(advancedSummary({ ...DEFAULT_ADVANCED })).toBe('轮询 15s · 分析开 · tail 100')
+    expect(advancedSummary({ ...DEFAULT_ADVANCED, enabled: false, pollIntervalMs: 2_500 })).toBe('轮询 2500ms · 分析关 · tail 100')
+  })
+})
+
+describe('connectionBlockState（表单态显隐：方案 A）', () => {
+  const connections = [{ name: 'MAIN' }, { name: 'WH-02' }]
+
+  it('空闲态：显示列表、新增按钮与高级配置块', () => {
+    expect(connectionBlockState({ connections, defaultConnection: 'MAIN', formOpen: false, editing: null })).toEqual({
+      meta: '2 个连接 · 默认 MAIN',
+      showList: true,
+      showAdd: true,
+      showAdvanced: true,
+    })
+  })
+
+  it('未设默认连接 → 摘要显示「未设」', () => {
+    expect(connectionBlockState({ connections: [], defaultConnection: '', formOpen: false, editing: null }).meta).toBe('0 个连接 · 默认 未设')
+  })
+
+  it('新增态：只留表单（列表/新增按钮/高级配置全部隐藏）', () => {
+    expect(connectionBlockState({ connections, defaultConnection: 'MAIN', formOpen: true, editing: null })).toEqual({
+      meta: '新增中',
+      showList: false,
+      showAdd: false,
+      showAdvanced: false,
+    })
+  })
+
+  it('编辑态：块头显示正在编辑的连接', () => {
+    expect(connectionBlockState({ connections, defaultConnection: 'MAIN', formOpen: true, editing: 'WH-02' }).meta).toBe('编辑 WH-02')
+  })
+})
+
+describe('settingsPayloadOf（路由载荷）', () => {
+  it('连接 + 完整高级配置', () => {
+    const payload = settingsPayloadOf({
+      defaultConnection: 'MAIN',
+      connections: [{ name: 'MAIN', url: 'https://j', timeout: 30_000 }],
+      advanced: DEFAULT_ADVANCED,
+    })
+    expect(payload).toEqual({
+      defaultConnection: 'MAIN',
+      connections: [{ name: 'MAIN', url: 'https://j', timeout: 30_000 }],
+      analysis: { enabled: true, tailLines: 100 },
+      registry: { maxPerSession: 200, ttlDays: 30, pollIntervalMs: 15_000 },
+    })
+  })
+})
+
+describe('DEFAULT_FOLD_STATE（折叠块默认状态）', () => {
+  it('连接管理默认展开、高级配置默认收起', () => {
+    expect(DEFAULT_FOLD_STATE).toEqual({ connections: true, advanced: false })
   })
 })

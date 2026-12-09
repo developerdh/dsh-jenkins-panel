@@ -1,5 +1,5 @@
 /**
- * 任务详情纯函数单测（CLIENT-M2-05 阶段 6）
+ * 任务详情纯函数单测
  *
  * 覆盖：参数类型短名（shortType）、参数值渲染与脱敏（renderParamValue——
  * Password/Text 不展示值）、构建历史状态点映射（historyStatusKey）。

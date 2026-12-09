@@ -77,7 +77,7 @@ function JenkinsEntry(props: { wide?: boolean; ctx?: ClientContext }) {
 
 /**
  * 注册入口图标（index.tsx 三 effect 之一）：`sidebar.footer.action` 加性槽位（id=dsh-jenkins-panel、
- * label「Jenkins面板」）；slot 类型面未装 → key 断言 + 参数放宽（as never，同 M2-02 模式）。
+ * label「Jenkins面板」）；slot 类型面未装 → key 断言 + 参数放宽（as never，同既有模式）。
  * 槽位不可用时降级 no-op（不抛错）。返回 disposer。
  */
 export function registerEntryIcon(ctx: ClientContext): () => void {

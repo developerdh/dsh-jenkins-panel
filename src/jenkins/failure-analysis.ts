@@ -1,5 +1,5 @@
 /**
- * 构建失败自动分析推送器（触发会话回推；对应 docs/proposals/ai-analysis.md 的
+ * 构建失败自动分析推送器（触发会话回推；对应 docs/design/architecture.md §3.3 的
  * original-session 路径——向指定 sessionId 注入 user message 并触发一轮）
  *
  * 注册表轮询发现「在途 → fail」流转（rawResult=FAILURE）时经 onBuildFailed 到达此处：

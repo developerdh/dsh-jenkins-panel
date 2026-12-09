@@ -1,8 +1,8 @@
 /**
- * host 路由 /jenkins/api/*（HOST-M1-09；docs/architecture.md §2.4、interface-and-data-model.md §5）
+ * host 路由 /jenkins/api/*（docs/design/architecture.md §2.4、interface-and-data-model.md §5）
  *
  * 注册一个 prefix 路由 `/jenkins/api`（ctx.webServer.register，host web server 服务键实测为
- * `webServer`——architecture §2.1 记 'http' 不存在，见 HOST-M1-01 勘误①，接线与回流说明见变更记录）：
+ * `webServer`——architecture §2.1 记 'http' 不存在，见勘误①，接线与回流说明见变更记录）：
  * - `POST /jenkins/api/<method>`：面板取数（20 个 method），body `{ sessionId?, connection?, ...params }`；
  * - `GET /jenkins/api/file`：产物下载媒体路由（Content-Disposition: attachment，防路径穿越白名单校验）。
  *
@@ -16,7 +16,7 @@ import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 
 import { JenkinsApiError, JenkinsClient } from './jenkins/client.js'
 import type { ConnectionRegistry, ConnectionSummary, JenkinsConnectionMeta } from './jenkins/connection.js'
-import type { SavedSettings } from './jenkins/settings.js'
+import { normalizeAdvanced, type SettingsPayload } from './jenkins/settings.js'
 import type { TriggerRegistry, TriggerStatus } from './jenkins/registry.js'
 import { UNKNOWN_WORKSPACE_ID } from './jenkins/registry.js'
 import type { BuildResult } from './jenkins/types.js'
@@ -41,10 +41,10 @@ export interface JenkinsRoutesDeps {
   resolveWorkspaceId?: (sessionId: string) => Promise<string | undefined>
   /** 工作区 id → 当前显示名（实时名，改名联动）；未知 id / 缺省 → fallback */
   workspaceNameOf?: (workspaceId: string | undefined, fallback?: string) => string | undefined
-  /** 连接设置读写（CLIENT-M2-07 自建链路：JSON 文件持久化 + registry.reload；缺省返回未接线错误） */
+  /** 插件设置读写（连接 + 高级配置；JSON 文件/Config 持久化 + registry.reload；缺省返回未接线错误） */
   settings?: {
-    get: () => Promise<SavedSettings>
-    update: (settings: SavedSettings) => Promise<void>
+    get: () => Promise<SettingsPayload>
+    update: (settings: SettingsPayload) => Promise<void>
   }
 }
 
@@ -230,13 +230,17 @@ async function connTest(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ ok:
   }
 }
 
-/** settings.get：连接设置读取（defaultConnection + connections；token 不在此） */
-async function getSettings(deps: JenkinsRoutesDeps): Promise<SavedSettings> {
+/** settings.get：插件设置读取（连接 + 高级配置；token 不在此） */
+async function getSettings(deps: JenkinsRoutesDeps): Promise<SettingsPayload> {
   if (!deps.settings) throw new Error('settings.get 未接线（需注入 settings 读写）')
   return deps.settings.get()
 }
 
-/** settings.update：连接设置保存（写入 JSON + registry.reload；名称唯一性同源校验） */
+/**
+ * settings.update：插件设置保存（连接 + 可选高级配置）。
+ * - 连接：名称大小写不敏感唯一性同源校验（与 host Config.pattern 双重校验之一）；
+ * - 高级配置：字段缺席 = 不修改；在场则按约定校验/钳制（normalizeAdvanced fail-loud）。
+ */
 async function updateSettings(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ ok: boolean; message: string }> {
   if (!deps.settings) throw new Error('settings.update 未接线（需注入 settings 读写）')
   const defaultConnection = typeof body.defaultConnection === 'string' ? body.defaultConnection : ''
@@ -248,7 +252,8 @@ async function updateSettings(body: RouteBody, deps: JenkinsRoutesDeps): Promise
     if (seen.has(key)) throw new Error(`连接名大小写不敏感重复：${c.name}`)
     seen.add(key)
   }
-  await deps.settings.update({ defaultConnection, connections })
+  const advanced = normalizeAdvanced({ analysis: body.analysis, registry: body.registry })
+  await deps.settings.update({ defaultConnection, connections, ...advanced })
   return { ok: true, message: '设置已保存' }
 }
 
@@ -279,8 +284,7 @@ async function buildLog(body: RouteBody, deps: JenkinsRoutesDeps): Promise<unkno
 }
 
 /**
- * build.log.stream：progressiveText 增量续传（文档 §5 契约；HOST-M1-09 遗漏补实现，
- * 归 CLIENT-M2-06 自动跟随使用）。返回 { text, nextStart, moreData }：
+ * build.log.stream：progressiveText 增量续传（文档 §5 契约；由面板自动跟随使用）。返回 { text, nextStart, moreData }：
  * nextStart = X-Text-Size（作下次 start）、moreData = X-More-Data（false = 构建结束）。
  */
 async function buildLogStream(body: RouteBody, deps: JenkinsRoutesDeps): Promise<unknown> {
@@ -414,7 +418,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, deps: Je
 
 /**
  * 注册 /jenkins/api 前缀路由（WebRoute kind='prefix'，匹配 /jenkins/api/<method> 与 /jenkins/api/file）。
- * 接线方（apply/HOST-M1-05）组装 deps。
+ * 接线方（apply/）组装 deps。
  *
  * ⚠️ 生命周期（0.2.0 实测勘误）：`ctx.webServer.register` 返回的 disposer 是路由唯一的
  * 清理通道（duplicate (kind, path) 直接抛错），「随 fiber 卸载自动清理」的旧假设不成立

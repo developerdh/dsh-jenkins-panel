@@ -1,12 +1,12 @@
 /**
- * 面板「总览」视图（CLIENT-M2-03；docs §3.3 OverviewView、prototype .chips/.row 口径）
+ * 面板「总览」视图（接口文档 §3.3 OverviewView）
  *
  * - 数据：`triggered.list`（跨连接混合，按 sessionId 隔离，必须带 sessionId）→ `{ records, total }`；
  * - 状态过滤 chips：全部/排队中/构建中/成功/失败/已取消（**多选**；空选 = 全部；
  *   「排队中+构建中」= 原「运行中」视角，不设独立 tab）；「全部」计数 = total，各状态计数 =
  *   已加载记录（分页数据，标注说明）；
  * - 记录行：状态点 + displayName + job 路径 + #号/排队中 + 连接 tag + 时间/状态文案；
- *   点击 → 构建详情（BuildDetailEntry 直接映射，status 同口径 M2-06 deriveState 兜底）；
+ * 点击 → 构建详情（BuildDetailEntry 直接映射，status 同口径 deriveState 兜底）；
  * - 刷新联动：`visible` 门控轮询（15s 重拉当前视图）+ 手动刷新（面板头部按钮经
  *   refreshToken 传入 + 视图内刷新按钮）+ 打开构建详情强制刷新（onOpenBuild 后 reload）；
  * - 删除（可选实现并记录）：行尾删除单条 / 工具条清空本会话（triggered.delete）；
@@ -31,7 +31,7 @@ export interface OverviewViewProps {
   visible: boolean
   /** 面板头部刷新按钮递增 → 强制重拉 */
   refreshToken: number
-  /** 记录行点击 → 构建详情（M2-06） */
+  /** 记录行点击 → 构建详情 */
   onOpenBuild: (entry: BuildDetailEntry) => void
 }
 

@@ -18,19 +18,20 @@
  * 会话」id）是 0.2.0 官方唯一的当前会话语义出口——`sessions.list.current` 已随 retain
  * 模型删除（见 session.ts 头注），面板据此做会话切换联动。
  *
- * 内容区（CLIENT-M2-03/04/05/06 接入，逐项保留）：tab 栏（总览/任务）+ `data-dsh-jenkins-panel-content`
+ * 内容区（各视图逐项接入，逐项保留）：tab 栏（总览/任务）+ `data-dsh-jenkins-panel-content`
  * 双视图**常驻挂载**（tab 与 detail 控制显隐——总览过滤/任务树展开状态在返回时保持）：
  * 总览（OverviewView：触发记录 + 状态过滤 + visible 门控轮询）→ 任务（JobsView：连接切换器 +
  * 折叠树）→ 任务点击 → 任务详情（JobDetailView）→ 构建历史行点击 → 构建详情（BuildDetailView：
  * 日志/产物/工作空间/操作）。
  */
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 
 // 构建期被改写成「运行时注入 <style>」模块（scripts/build-client.mjs），见该 CSS 头注
 import '../jenkins.module.css'
-import { listConnections, type TreeJobNode } from '../api.js'
+import { listConnections, type RemoteFace, type TreeJobNode } from '../api.js'
 import { JENKINS_ICON_DATA_URL } from '../jenkins-icon.js'
+import { SettingsCard } from '../settings-card.js'
 import { panelStore } from './store.js'
 import { useSessionId } from './session.js'
 import { registerTriggerListener } from './trigger-listener.js'
@@ -43,12 +44,12 @@ import { BuildDetailView, type BuildDetailEntry } from './build-detail-view.js'
 const PANEL_REFRESH_MS = 15_000
 /** Jenkins 官方图标（本地打包 data URL，来源与许可见 jenkins-icon.ts 头注；与入口图标一致，用户 V7 要求） */
 
-/** 内容区导航状态：任务视图 / 任务详情（M2-05）/ 构建详情（M2-06） */
+/** 内容区导航状态：任务视图 / 任务详情/ 构建详情 */
 type PanelDetail =
   | { kind: 'job'; job: TreeJobNode; connection: string }
   | { kind: 'build'; entry: BuildDetailEntry }
 
-/** 视图 tab（M2-03 引入：总览/任务，原型顺序，总览缺省激活） */
+/** 视图 tab（引入：总览/任务，原型顺序，总览缺省激活） */
 type PanelTab = 'overview' | 'jobs'
 
 /**
@@ -58,7 +59,7 @@ type PanelTab = 'overview' | 'jobs'
  */
 export function JenkinsPanel({ ctx, visible, sessionId }: { ctx: ClientContext; visible: boolean; sessionId: string | undefined }) {
   const [lastUpdated, setLastUpdated] = useState(() => new Date().toLocaleTimeString('zh-CN', { hour12: false }))
-  // 视图 tab + 内容区导航（M2-03 总览 / M2-04 任务 / M2-05 任务详情 / M2-06 构建详情）
+  // 视图 tab + 内容区导航（总览 / 任务 / 任务详情 / 构建详情）
   const [tab, setTab] = useState<PanelTab>('overview')
   // 详情栈：任务列表 → 任务详情 → 构建详情（逐层入栈，返回逐层回退）。
   // 总览记录直达构建仅单层——返回即回总览列表，兼容总览/任务两处共用 BuildDetailView。
@@ -67,8 +68,13 @@ export function JenkinsPanel({ ctx, visible, sessionId }: { ctx: ClientContext; 
   const detail = detailStack[detailStack.length - 1] ?? null
   // 周期刷新令牌：面板可见时每 15s 递增（驱动总览强制重拉；头部手动刷新按钮已移除）
   const [refreshToken, setRefreshToken] = useState(0)
-  // 连接数（无配置 → 空态；CLIENT-M2-02 修复）：null = 加载中
+  // 连接数（无配置 → 空态）：null = 加载中
   const [connCount, setConnCount] = useState<number | null>(null)
+  // 面板内设置覆盖层（头部齿轮）：只盖内容区、保留头部，关闭后回到原视图
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  const sheetId = useId()
+  /** 凭据面：与设置页卡片同源（ctx.remote.credentials），面板内也能管理 Token */
+  const credentialsApi = (ctx as unknown as { remote?: RemoteFace }).remote?.credentials ?? null
 
   // 连接数侦测（无配置 → 面板空态；改设置后由 settings 变更触发重拉按需）
   useEffect(() => {
@@ -86,14 +92,38 @@ export function JenkinsPanel({ ctx, visible, sessionId }: { ctx: ClientContext; 
   }, [refreshToken])
 
   // 周期刷新（用户 V7 点 1）：面板可见时每 15s 更新「状态更新于」并触发总览重拉（对齐 host registry 轮询）
+  // 设置覆盖层打开期间暂缓（避免设置表单编辑中被底层视图重渲染打断），关闭时补一次刷新。
   useEffect(() => {
-    if (!visible) return
+    if (!visible || settingsOpen) return
     const timer = setInterval(() => {
       setLastUpdated(new Date().toLocaleTimeString('zh-CN', { hour12: false }))
       setRefreshToken((n) => n + 1)
     }, PANEL_REFRESH_MS)
     return () => clearInterval(timer)
-  }, [visible])
+  }, [visible, settingsOpen])
+
+  // 设置覆盖层：Esc 关闭（关闭后补一次刷新，补上暂停期间的周期刷新）
+  useEffect(() => {
+    if (!settingsOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSettingsOpen(false)
+        setRefreshToken((n) => n + 1)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [settingsOpen])
+
+  /** 齿轮开合：关闭时补一次刷新（打开期间暂停了周期刷新） */
+  const toggleSettings = () => {
+    if (settingsOpen) {
+      setSettingsOpen(false)
+      setRefreshToken((n) => n + 1)
+      return
+    }
+    setSettingsOpen(true)
+  }
 
   /**
    * 触发联动（用户报障 + 需求，0.1.5 换通道）：
@@ -129,13 +159,32 @@ export function JenkinsPanel({ ctx, visible, sessionId }: { ctx: ClientContext; 
         <header className="jenkins_header">
           <img src={JENKINS_ICON_DATA_URL} className="jenkins_logoImg" alt="" width={16} height={16} draggable={false} />
           <span className="jenkins_title">Jenkins面板</span>
-          {/* 入口在左栏底部（sidebar.footer.action）：头部不放刷新/关闭按钮，
-              避免与入口冲突；状态更新时间在标题后方、圆点放到文字后方。 */}
+          {/* 状态更新时间在标题后方、圆点放到文字后方；头部右端为设置入口（点击展开面板内设置覆盖层） */}
           <span className="jenkins_live">
             <span data-dsh-jenkins-panel-live-text="">状态更新于 {lastUpdated}</span>
             <span className="jenkins_liveDot" aria-hidden="true" />
           </span>
+          <button
+            type="button"
+            className="jenkins_iconBtn jenkins_settingsBtn"
+            aria-label="设置"
+            aria-expanded={settingsOpen}
+            aria-controls={sheetId}
+            onClick={toggleSettings}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path
+                d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+                stroke="currentColor"
+                strokeWidth="1.7"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.7" />
+            </svg>
+          </button>
         </header>
+        <div className="jenkins_main">
         <div className="jenkins_tabs" data-dsh-jenkins-panel-tabs="" style={connCount === 0 ? { display: 'none' } : undefined}>
           <span className={tab === 'overview' ? 'jenkins_tab jenkins_tabOn' : 'jenkins_tab'} data-view="overview" onClick={() => switchTab('overview')}>
             总览
@@ -147,7 +196,7 @@ export function JenkinsPanel({ ctx, visible, sessionId }: { ctx: ClientContext; 
         <div className="jenkins_body" data-dsh-jenkins-panel-content="">
           {connCount === 0 && (
             <div className="jenkins_empty" data-dsh-jenkins-panel-empty="">
-              尚未配置 Jenkins 连接。请到「设置 → Jenkins 连接」新增连接并设置 Token 后，此处即可浏览任务。
+              尚未配置 Jenkins 连接。点击右上角设置图标新增连接并设置 Token 后，此处即可浏览任务。
             </div>
           )}
           {/* 总览/任务双视图常驻挂载（tab 与 detail 控制显隐）——任务树展开状态/总览过滤在返回时保持 */}
@@ -189,6 +238,27 @@ export function JenkinsPanel({ ctx, visible, sessionId }: { ctx: ClientContext; 
               onOpenBuild={(entry) => openDetail({ kind: 'build', entry })}
               onBack={closeDetail}
             />
+          )}
+          </div>
+
+          {/* 面板内设置覆盖层：只盖内容区（头部齿轮保持可见可点 = 点击「覆盖层以外」即关闭） */}
+          {settingsOpen && (
+            <div id={sheetId} className="jenkins_settingsSheet" data-dsh-jenkins-panel-settings-sheet="">
+              <div className="jenkins_settingsSheetHead">
+                <span>配置</span>
+                <button
+                  type="button"
+                  className="jenkins_iconBtn jenkins_settingsSheetClose"
+                  aria-label="关闭设置"
+                  onClick={toggleSettings}
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="jenkins_settingsSheetBody">
+                <SettingsCard api={credentialsApi} onChanged={() => setRefreshToken((n) => n + 1)} />
+              </div>
+            </div>
           )}
         </div>
       </div>

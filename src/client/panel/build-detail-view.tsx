@@ -1,5 +1,5 @@
 /**
- * 构建详情视图（CLIENT-M2-06 阶段 1/2/6；docs §3.3 BuildDetailView + 三个 SubView）
+ * 构建详情视图（接口文档 §3.3 BuildDetailView + 三个 SubView）
  *
  * 组装：构建头（显示名/连接/#号/状态/时间/耗时）+ 操作（重试/取消/删除，按状态显隐，
  * 操作后刷新 build.status）+ sub-tabs（日志/产物/工作空间）+ 返回导航。

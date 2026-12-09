@@ -1,7 +1,7 @@
 /**
- * 契约对拍测试（FIN-M3-02 阶段 3 + 连接枚举工具补充）
+ * 契约对拍测试（含连接枚举工具补充）
  *
- * 基线：docs/interface-and-data-model.md
+ * 基线：docs/design/interface-and-data-model.md
  *   - §3 工具契约：24 个 jenkins_* 工具入参 schema / 返回结构逐条断言
  *     （23 个单连接工具 + jenkins_connection_list 连接枚举补充）；
  *   - §5 路由契约：20 个 POST method（含回流补的 build.log.stream/retry/cancel/delete
@@ -12,7 +12,7 @@
  *       工具/路由静默取第一个候选）必须 fail。
  *
  * 偏差登记：对拍发现的文档/实现偏差集中登记于「§9 偏差登记」describe，
- * 以显式期望固化当前行为（不破坏套件），供 FIN-M3-03 回流决策。
+ * 以显式期望固化当前行为（不破坏套件），供回流决策。
  */
 import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -32,7 +32,7 @@ import { defineOpsTools } from '../src/tools/ops.js'
 import { createBed, runTool } from '../src/tools/__tests__/helpers.js'
 
 /* ────────────────────────────────────────────────────────────────────
- * §3 工具契约基线（入参：required/optional；对照 docs §3 表格逐行）
+ * §3 工具契约基线（入参：required/optional；对照 接口文档 §3 表格逐行）
  * ──────────────────────────────────────────────────────────────────── */
 
 interface ParamSpec {
@@ -40,7 +40,7 @@ interface ParamSpec {
   optional: string[]
 }
 
-/** docs §3 工具入参契约（connection 恒可选，不在此列；jenkins_connection_list 例外：无 connection 参数） */
+/** 接口文档 §3 工具入参契约（connection 恒可选，不在此列；jenkins_connection_list 例外：无 connection 参数） */
 const TOOL_PARAMS: Record<string, ParamSpec> = {
   jenkins_job_list: { required: [], optional: ['pattern', 'folder', 'recursive'] },
   jenkins_job_search: { required: ['query'], optional: ['limit'] },
@@ -61,7 +61,7 @@ const TOOL_PARAMS: Record<string, ParamSpec> = {
   jenkins_queue_list: { required: [], optional: [] },
   jenkins_queue_cancel: { required: ['queueId'], optional: [] },
   jenkins_workspace_info: { required: ['jobName'], optional: [] },
-  // 偏差登记 D1：docs §3 标 jobName?（可选），实现为必填（jobName = 清理目标）
+  // 偏差登记 D1：接口文档 §3 标 jobName?（可选），实现为必填（jobName = 清理目标）
   jenkins_workspace_cleanup: { required: ['jobName'], optional: ['days', 'dryRun'] },
   jenkins_folder_list: { required: [], optional: ['folder', 'depth'] },
   jenkins_view_list: { required: [], optional: [] },
@@ -427,7 +427,7 @@ async function invoke(route: WebRoute, method: string, url: string, body?: unkno
   return res
 }
 
-/** §5 路由表 20 个 POST method（含回流补行；docs §5 表格 + session.cwd 行） */
+/** §5 路由表 20 个 POST method（含回流补行；接口文档 §5 表格 + session.cwd 行） */
 const ROUTE_METHODS: Array<{ method: string; body: Record<string, unknown>; assert: (value: unknown) => void }> = [
   { method: 'triggered.list', body: { sessionId: 's1', status: ['ok'], limit: 10, offset: 0 }, assert: (v) => expect(v).toEqual({ records: [], total: 0, workspaceResolved: false }) },
   { method: 'triggered.delete', body: { sessionId: 's1', id: 'r1' }, assert: (v) => expect(v).toEqual({ deleted: 1 }) },
@@ -518,10 +518,10 @@ describe('§5 路由契约对拍（20 POST + GET /file）', () => {
 })
 
 /* ────────────────────────────────────────────────────────────────────
- * §9 偏差登记（对拍发现；固化当前行为，供 FIN-M3-03 回流决策）
+ * §9 偏差登记（对拍发现；固化当前行为，供回流决策）
  * ──────────────────────────────────────────────────────────────────── */
 
-describe('偏差登记（FIN-M3-02 对拍发现；不改权威文档，交回流决策）', () => {
+describe('偏差登记（对拍发现；不改权威文档，交回流决策）', () => {
   it('D1：workspace_cleanup 文档 §3/§5 标 jobName?，实现为必填（jobName = 清理目标，无全量清理能力）', () => {
     const tool = allTools().get('jenkins_workspace_cleanup')!
     expect(compiled(tool).required).toContain('jobName')
@@ -545,7 +545,7 @@ describe('偏差登记（FIN-M3-02 对拍发现；不改权威文档，交回流
     expect(withQueue).toEqual({ queueId: 9 })
   })
 
-  it('D4（既有登记）：QueueItem.executable 为 Jenkins 原始字段补入（docs §2.4 未列），已登记 HOST-M1-08 变更记录待 FIN-M3-03 回流', () => {
+  it('D4（既有登记）：QueueItem.executable 为 Jenkins 原始字段补入（接口文档 §2.4 未列），已登记变更记录待回流', () => {
     // 类型存在即可（types.ts 已注释出处）；此处仅固化「契约测试不将其视为文档偏差」
     const item: { id: number; executable?: { number: number } } = { id: 1, executable: { number: 7 } }
     expect(item.executable?.number).toBe(7)

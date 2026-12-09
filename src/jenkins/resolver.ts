@@ -1,5 +1,5 @@
 /**
- * 任务名称智能解析（HOST-M1-04；docs/architecture.md §2.3、interface-and-data-model.md §2.4/§3）
+ * 任务名称智能解析（docs/design/architecture.md §2.3、interface-and-data-model.md §2.4/§3）
  *
  * 语义：**严格「多候选停下询问」**——绝不自动选第一个；任何多候选场景返回 `candidates`
  * 由 Agent 二次确认（`resolved=false` + 引导性 message）。
@@ -15,7 +15,7 @@
  *   解析；多候选 → `resolved=false` + candidates + 候选清单 message；
  *   `fuzzy=false` 只做精确匹配。
  *
- * 数据源复用 `client.getAllJobsRecursive()`（限深防环，HOST-M1-09 已有）。
+ * 数据源复用 `client.getAllJobsRecursive()`（限深防环， 已有）。
  */
 import type { JenkinsClient } from './client.js'
 import type { JobMatchInfo, JobReference, ResolveJobResult, SearchJobsResult } from './types.js'

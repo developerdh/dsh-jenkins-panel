@@ -1,29 +1,23 @@
 /**
- * 「Jenkins 连接」设置卡片（CLIENT-M2-07；V5 路径 1 + V4 方案 A，architecture §3.4）
+ * 「Jenkins 配置」设置卡片（0.3.0 改为两个折叠块）
  *
- * - 注册：`ctx.slots.inject('settings.section', () => ctx.slots.register({...}, SettingsCard))`，
- *   分区 id `dsh-jenkins-panel`、order 200、label「Jenkins 连接」；`inject` 把 `ctx.connection.api`
- *   （凭据/设置 wire 域，dsh-client-connection 运行时提供）注入组件 props；
- * - 数据源：连接元数据 = `settings.get` 自建 host 路由（JSON 文件持久化，跨刷新/重启保留；
- *   token 不在此）；Token 状态 = `ctx.remote.credentials.describe(refs)`（configured，**无值回显**）；
- * - 保存：`settings.update`（写入 JSON + registry.reload，使新增立即可用）
- *   + `ctx.remote.credentials.set/unset`（ref = `JENKINS_TOKEN_<NAME>`，V4 方案 A；0.1.5 参数扁平化）；
- * - 删除连接**同时清理该连接的凭据**（方案 A，2026-09-30 口径变更）：unset 只对可写层生效——
- *   启动环境变量提供的 ref 报 `writable:false`（对该层 unset 会被提供方拒绝），故直接跳过并如实说明；
- *   `.env` 兜底层对 unset 是**静默 no-op**（store 里没有该键时不写盘），故 unset 后复核 `describe`，
- *   仍 configured 时按「需自行清理」措辞——判定与三种文案见纯函数 `credentialCleanupPlan` /
- *   `credentialPreNote` / `credentialRemovalNote`；
- * - 测试：`conn.test` 路由（卡片行按名测；新增/编辑表单支持**未保存直连测试**——内联 url/token）；
- * - 交互：新增/编辑入口「＋ 新增连接」在说明文本**下一行的右端**（说明独占一行、按钮错开行右对齐，
- *   且按钮在「有无操作提示」两种状态下位置恒定）；操作结果提示（保存/删除/连接测试等）
- *   与该按钮**同排显示在按钮左侧**；
- *   新增表单紧随顶部区、落在连接卡片区**首位**（提交后新连接同样置顶留存——列表顺序 = 配置数组顺序，
- *   新增时前置插入）；编辑表单**原位替换**
- *   对应连接卡片（该记录从查看态切为修改态，保存/取消后恢复查看态）；
- * - 连接名校验与 host Schema/`assertConnectionNamesUnique` **同源规则**，key 实时预览。
+ * 结构（用户定稿）：
+ * - **连接管理**（默认展开）：连接卡片列表 + 新增/编辑表单；`＋ 新增连接` 在块头右端；
+ *   进入新增/编辑后本块内只留表单（其它卡片、新增按钮、高级配置块全部隐藏）。
+ * - **高级配置**（默认收起）：README 记载的 5 个键（analysis.enabled / analysis.tailLines /
+ *   registry.pollIntervalMs / registry.maxPerSession / registry.ttlDays），草稿 + 显式保存；
+ *   未保存时块头挂「未保存」徽标。
  *
- * 纯函数（validateConnectionName / validateSettingsForm / connectionKeyPreview /
- * credentialCleanupPlan / credentialSourceLabel / credentialPreNote / credentialRemovalNote）导出供单测。
+ * 数据通路（两个入口 + 面板内入口共用同一组件）：
+ * - `configForm` 存在（插件管理页原生通路）→ 读宿主 Config 快照，保存 = 整段根 `set`
+ *   （一次 mutate = 一次写入，保留 panel 等未编辑字段）；
+ * - 否则（设置页 / 面板内 / 降级通路）→ 走 `settings.get` / `settings.update` 自建路由，
+ *   载荷同样含高级配置。
+ * 两条通路都落到插件 Config（profile patch），Config 是唯一事实源。
+ *
+ * 纯函数（validateConnectionName / validateSettingsForm / advancedOfSection / validateAdvanced /
+ * isAdvancedDirty / advancedSummary / connectionBlockState / sectionSetOp / settingsPayloadOf /
+ * summaryTextOf …）导出供单测；组件本身只做编排。
  */
 import { useEffect, useRef, useState } from 'react'
 import type { SlotMap } from '@deepseek-ai/dsh-client-ui-slots'
@@ -38,13 +32,17 @@ import {
   unwrapRemote,
   updateSettings,
   type CredentialInfo,
+  type JenkinsSettings,
   type RemoteFace,
   type RemoteResultLike,
 } from './api.js'
+import { InfoTip } from './info-tip.js'
 
 const SETTINGS_SECTION_SLOT = 'settings.section' as keyof SlotMap & string
 /** 连接名规范（与 host Config.pattern 一致）：字母/数字/下划线/中划线，首字符字母或数字，1–32 */
 export const CONNECTION_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/
+
+/* ── 连接名校验与凭据处置（纯函数，沿用既有语义） ── */
 
 /** 连接名校验（与 host 双重校验同源规则）：返回错误文案或 null */
 export function validateConnectionName(
@@ -55,7 +53,7 @@ export function validateConnectionName(
   const trimmed = name.trim()
   if (!trimmed) return '请填写连接名称'
   if (!CONNECTION_NAME_RE.test(trimmed)) {
-    return '名称仅允许字母/数字/下划线/中划线，首字符为字母或数字，长度 1-32（将派生凭据 ref JENKINS_TOKEN_<NAME>）'
+    return '名称仅允许字母/数字/下划线/中划线，首字符为字母或数字，长度 1-32'
   }
   if (existing.some((n) => n.toLowerCase() === trimmed.toLowerCase() && n !== editing)) {
     return `连接名已存在（大小写不敏感）：${trimmed}`
@@ -63,25 +61,21 @@ export function validateConnectionName(
   return null
 }
 
-/** 连接名输入白名单过滤（仅 [A-Za-z0-9_-]，截断 32；粘贴大段文本/换行被归一化，避免撑爆布局） */
+/** 连接名输入白名单过滤（仅 [A-Za-z0-9_-]，截断 32） */
 export function sanitizeConnectionName(value: string): string {
-  // 过滤非 [A-Za-z0-9_-]，截断 32；并去掉首字符非字母数字（连接名首字符必须为字母/数字）
   return value.replace(/[^A-Za-z0-9_-]/g, '').replace(/^[^A-Za-z0-9]+/, '').slice(0, 32)
 }
 
-/** 凭据 ref 实时预览（空名 → '—' 占位；经 sanitize 保证单行、不超长） */
+/** 凭据 ref 实时预览（空名 → '—' 占位） */
 export function connectionKeyPreview(name: string): string {
   return credentialRefOf(sanitizeConnectionName(name.trim()) || '—')
 }
 
 /**
  * 删除连接时对凭据的处置判定（纯函数）：`unset` 仅对**可写层**有意义。
- *
- * - `configured:false` → 无凭据可清，不调用 unset（provider 对不存在 ref 的 unset 本身即 no-op）；
- * - `writable:false`（启动环境变量提供的 ref）→ **不能** unset：provider 会以
- *   「supplied read-only by the launching environment」拒绝（read-only 层遮蔽写入），
- *   调用只会把删除流程带崩，故跳过并如实说明；
- * - 其余（插件存储 / `.env` 兜底，provider 均报 `writable:true`）→ 尝试 unset 后复核。
+ * - `configured:false` → 无凭据可清，不调用 unset；
+ * - `writable:false`（启动环境变量提供）→ **不能** unset（provider 会拒绝），跳过并如实说明；
+ * - 其余（插件存储 / `.env` 兜底）→ 尝试 unset 后复核。
  */
 export function credentialCleanupPlan(before: CredentialInfo | undefined): 'none' | 'unset' {
   return before?.configured === true && before.writable !== false ? 'unset' : 'none'
@@ -109,18 +103,14 @@ export function credentialPreNote(ref: string, before: CredentialInfo | undefine
   return `凭据 ${ref} 由${credentialSourceLabel(before.source)}提供，插件无法删除，请自行清理`
 }
 
-/**
- * unset **之后**的复核文案（纯函数）：provider 对「store 里不存在该 ref」的 unset 是静默 no-op，
- * 因此「已提交 unset」不等于「已删除」——只有复核仍为未配置才算真删；仍 configured 说明该 ref
- * 由插件不可写层（启动环境变量 / `.env`）提供，必须说成实话。`''` = 已确实清除。
- */
+/** unset **之后**的复核文案（纯函数）：provider 对不存在 ref 的 unset 是静默 no-op */
 export function credentialRemovalNote(ref: string, after: CredentialInfo | undefined): string {
   if (after === undefined) return `凭据 ${ref} 已提交清理，但状态未能复核`
   if (after.configured !== true) return ''
   return `凭据 ${ref} 仍由${credentialSourceLabel(after.source)}提供，插件无法删除，请自行清理`
 }
 
-/** 单 ref 状态查询（0.1.5 扁平参数 + RemoteResult 判别）；拿不到答案 → `undefined`（视为未知，不动凭据） */
+/** 单 ref 状态查询（拿不到答案 → `undefined`，视为未知，不动凭据） */
 async function describeCredential(
   api: RemoteFace['credentials'],
   ref: string,
@@ -163,15 +153,26 @@ export function validateSettingsForm(
   }
 }
 
-/* ── 插件页配置通路（0.2.0 plugins.* 槽位；Config section 值的纯函数助手，双入口共用） ── */
+/* ── 连接设置 / Config section 的容错提取 ── */
 
-/** 连接设置形状（Config section 的连接子集；与 SavedSettings/JenkinsSettings 同形） */
+/** 连接设置形状（Config section 的连接子集；与 SettingsPayload/JenkinsSettings 同形） */
 interface SectionSettings {
   defaultConnection: string
   connections: ConnRow[]
 }
 
-/** 从 Config section 值提取连接设置（容错：字段缺失/形状不符逐项回默认；token 不在 Config） */
+interface ConnRow {
+  name: string
+  url: string
+  username?: string
+  timeout: number
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+}
+
+/** 从 Config section / settings 载荷提取连接设置（容错：字段缺失/形状不符逐项回默认；token 不在其中） */
 export function settingsOfSection(section: Record<string, unknown> | undefined): SectionSettings {
   const value = section ?? {}
   const rawConns = Array.isArray(value.connections) ? value.connections : []
@@ -201,14 +202,162 @@ export function analysisEnabledOf(section: Record<string, unknown> | undefined):
   return typeof enabled === 'boolean' ? enabled : true
 }
 
+/* ── 高级配置（analysis + registry 五项） ── */
+
+/** 高级配置的生效值（数字已归一为数值） */
+export interface AdvancedValues {
+  enabled: boolean
+  tailLines: number
+  pollIntervalMs: number
+  maxPerSession: number
+  ttlDays: number
+}
+
+/** 高级配置的草稿（输入框是字符串，保存时才解析校验） */
+export interface AdvancedDraft {
+  enabled: boolean
+  tailLines: string
+  pollIntervalMs: string
+  maxPerSession: string
+  ttlDays: string
+}
+
+/** 默认值 = host Config 的 Schema 默认（README 配置速览同口径） */
+export const DEFAULT_ADVANCED: AdvancedValues = {
+  enabled: true,
+  tailLines: 100,
+  pollIntervalMs: 15_000,
+  maxPerSession: 200,
+  ttlDays: 30,
+}
+
+/** 数值项规则（标签/边界/单位；客户端校验与提示共用，越界由 host 路由二次钳制） */
+export const ADVANCED_RULES = {
+  tailLines: { label: '分析首拉行数', min: 1, max: 1000, unit: '行' },
+  pollIntervalMs: { label: '状态轮询间隔', min: 1000, max: 600_000, unit: 'ms' },
+  maxPerSession: { label: '每会话保留记录', min: 10, max: 10_000, unit: '条' },
+  ttlDays: { label: '记录保留天数', min: 1, max: 3650, unit: '天' },
+} as const
+
+/** 数值项键（顺序即界面顺序） */
+export const ADVANCED_NUMBER_KEYS = ['tailLines', 'pollIntervalMs', 'maxPerSession', 'ttlDays'] as const
+
+function readFinite(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
 /**
- * 构建「整段根 set」op：以宿主给出的当前 section 值为底（保留 panel/registry/analysis
- * 等未在本表单编辑的字段），覆盖连接设置与 analysis.enabled。空 path = section 根，
- * 单 op 原子提交，修订围栏由宿主 mutate 承担。
+ * 从 Config section / settings 载荷提取高级配置：逐项容错，缺失回落 Schema 默认值。
+ * 旧 `settings.json` 只有连接二字段 → `analysis` / `registry` 缺席 → 全部走默认，
+ * 不会被误判成 0。
+ */
+export function advancedOfSection(section: Record<string, unknown> | undefined): AdvancedValues {
+  const analysis = asRecord(section?.analysis)
+  const registry = asRecord(section?.registry)
+  return {
+    enabled: typeof analysis.enabled === 'boolean' ? analysis.enabled : DEFAULT_ADVANCED.enabled,
+    tailLines: readFinite(analysis.tailLines, DEFAULT_ADVANCED.tailLines),
+    pollIntervalMs: readFinite(registry.pollIntervalMs, DEFAULT_ADVANCED.pollIntervalMs),
+    maxPerSession: readFinite(registry.maxPerSession, DEFAULT_ADVANCED.maxPerSession),
+    ttlDays: readFinite(registry.ttlDays, DEFAULT_ADVANCED.ttlDays),
+  }
+}
+
+/** 生效值 → 草稿字符串 */
+export function toAdvancedDraft(values: AdvancedValues): AdvancedDraft {
+  return {
+    enabled: values.enabled,
+    tailLines: String(values.tailLines),
+    pollIntervalMs: String(values.pollIntervalMs),
+    maxPerSession: String(values.maxPerSession),
+    ttlDays: String(values.ttlDays),
+  }
+}
+
+/** 草稿校验（纯函数）：整数 + 范围；返回首个错误文案或解析后的数值 */
+export function validateAdvanced(draft: AdvancedDraft): { error: string | null; value?: AdvancedValues } {
+  const numbers: Record<string, number> = {}
+  for (const key of ADVANCED_NUMBER_KEYS) {
+    const rule = ADVANCED_RULES[key]
+    const raw = draft[key].trim()
+    if (!raw) return { error: `${rule.label}不能为空` }
+    if (!/^\d+$/.test(raw)) return { error: `${rule.label}需为整数（${rule.min}–${rule.max}）` }
+    const n = Number(raw)
+    if (n < rule.min || n > rule.max) return { error: `${rule.label}需在 ${rule.min}–${rule.max} 之间` }
+    numbers[key] = n
+  }
+  return {
+    error: null,
+    value: {
+      enabled: draft.enabled,
+      tailLines: numbers.tailLines,
+      pollIntervalMs: numbers.pollIntervalMs,
+      maxPerSession: numbers.maxPerSession,
+      ttlDays: numbers.ttlDays,
+    },
+  }
+}
+
+/** 脏检测（纯函数）：逐字段比较字符串与已保存数值，不做整片字符串比较 */
+export function isAdvancedDirty(draft: AdvancedDraft, saved: AdvancedValues): boolean {
+  return (
+    draft.enabled !== saved.enabled ||
+    draft.tailLines.trim() !== String(saved.tailLines) ||
+    draft.pollIntervalMs.trim() !== String(saved.pollIntervalMs) ||
+    draft.maxPerSession.trim() !== String(saved.maxPerSession) ||
+    draft.ttlDays.trim() !== String(saved.ttlDays)
+  )
+}
+
+/** 块头摘要（收起时也能看到关键状态）：`轮询 15s · 分析开 · tail 100` */
+export function advancedSummary(values: AdvancedValues): string {
+  const poll = values.pollIntervalMs % 1000 === 0 ? `${values.pollIntervalMs / 1000}s` : `${values.pollIntervalMs}ms`
+  return `轮询 ${poll} · 分析${values.enabled ? '开' : '关'} · tail ${values.tailLines}`
+}
+
+/**
+ * 连接管理块的状态归约（纯函数）：表单打开时块内只留表单，
+ * 其它连接卡片 / 新增按钮 / 高级配置块全部隐藏（用户在 A/B 中选 A）。
+ */
+export interface ConnectionBlockState {
+  /** 块头摘要：空闲 = 连接数 + 默认连接；表单态 = 当前操作 */
+  meta: string
+  showList: boolean
+  showAdd: boolean
+  showAdvanced: boolean
+}
+
+export function connectionBlockState(input: {
+  connections: readonly { name: string }[]
+  defaultConnection: string
+  formOpen: boolean
+  editing: string | null
+}): ConnectionBlockState {
+  if (input.formOpen) {
+    return {
+      meta: input.editing ? `编辑 ${input.editing}` : '新增中',
+      showList: false,
+      showAdd: false,
+      showAdvanced: false,
+    }
+  }
+  return {
+    meta: `${input.connections.length} 个连接 · 默认 ${input.defaultConnection || '未设'}`,
+    showList: true,
+    showAdd: true,
+    showAdvanced: true,
+  }
+}
+
+/* ── 持久化载荷（两条通路共用同一份取值） ── */
+
+/**
+ * 构建「整段根 set」op（插件管理页原生通路）：以宿主给出的当前 section 值为底，
+ * 覆盖连接与高级配置，保留 `panel` 等未编辑字段；空 path = section 根，单 op 原子提交。
  */
 export function sectionSetOp(
   section: Record<string, unknown> | undefined,
-  next: SectionSettings & { analysisEnabled: boolean },
+  next: SectionSettings & { advanced: AdvancedValues },
 ): { op: 'set'; path: string[]; value: Record<string, unknown> } {
   const base = section ?? {}
   return {
@@ -218,14 +367,34 @@ export function sectionSetOp(
       ...base,
       defaultConnection: next.defaultConnection,
       connections: next.connections,
-      analysis: { ...(typeof base.analysis === 'object' && base.analysis !== null ? base.analysis : {}), enabled: next.analysisEnabled },
+      analysis: { ...asRecord(base.analysis), enabled: next.advanced.enabled, tailLines: next.advanced.tailLines },
+      registry: {
+        ...asRecord(base.registry),
+        maxPerSession: next.advanced.maxPerSession,
+        ttlDays: next.advanced.ttlDays,
+        pollIntervalMs: next.advanced.pollIntervalMs,
+      },
     },
   }
 }
 
-/** 插件页摘要一行（view: 'summary' 用）；section 未知（form 缺席）时给中性能力描述，不臆断连接数 */
+/** 构建 `settings.update` 载荷（设置页 / 面板内 / 降级通路） */
+export function settingsPayloadOf(next: SectionSettings & { advanced: AdvancedValues }): JenkinsSettings {
+  return {
+    defaultConnection: next.defaultConnection,
+    connections: next.connections,
+    analysis: { enabled: next.advanced.enabled, tailLines: next.advanced.tailLines },
+    registry: {
+      maxPerSession: next.advanced.maxPerSession,
+      ttlDays: next.advanced.ttlDays,
+      pollIntervalMs: next.advanced.pollIntervalMs,
+    },
+  }
+}
+
+/** 插件页摘要一行（view: 'summary' 用）；section 未知（form 缺席）时给中性能力描述 */
 export function summaryTextOf(section: Record<string, unknown> | undefined): string {
-  if (section === undefined) return '管理 Jenkins 连接、默认连接与失败自动分析'
+  if (section === undefined) return '管理 Jenkins 连接、默认连接与高级配置'
   const s = settingsOfSection(section)
   const connPart = s.connections.length === 0 ? '尚未配置连接' : `${s.connections.length} 个连接（默认 ${s.defaultConnection || '未设'}）`
   return `Jenkins 连接 · ${connPart} · 失败自动分析${analysisEnabledOf(section) ? '开' : '关'}`
@@ -234,30 +403,35 @@ export function summaryTextOf(section: Record<string, unknown> | undefined): str
 export interface SettingsCardProps {
   /** framework 注入（settings.section 分区标准 props；宽松声明） */
   sessionId?: string
-  /**
-   * registerSettingsCard 经 inject 注入的凭据远端面（无 = 只读提示）。
-   * 0.1.5 改造：来源由 `ctx.connection.api`（已移除）改为 `ctx.remote.credentials`。
-   */
+  /** 凭据远端面（无 = 只读提示） */
   api?: RemoteFace['credentials'] | null
   /**
-   * 0.2.0 插件页通路（plugins.bundle.config / plugins.row.config 的宿主表单）：
+   * 插件页通路（plugins.bundle.config / plugins.row.config 的宿主表单）：
    * 提供时数据源 = 宿主 Config 快照、保存 = 整段根 set（mutate，含修订围栏）；
-   * 缺省 = 0.1.x 通路（settings.get/update 自建路由 + JSON 兜底文件）。
+   * 缺省 = 走 settings.get/update 自建路由。
    */
   configForm?: ConfigPageFormLike
+  /** 保存成功回调（面板内入口用它回刷连接数与视图数据；设置页/插件页不传） */
+  onChanged?: () => void
 }
 
-interface ConnRow {
-  name: string
-  url: string
-  username?: string
-  timeout: number
+/** 折叠块默认展开状态（用户定稿：连接管理展开、高级配置收起） */
+export const DEFAULT_FOLD_STATE: { connections: boolean; advanced: boolean } = {
+  connections: true,
+  advanced: false,
 }
 
-export function SettingsCard({ api, configForm }: SettingsCardProps) {
+export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) {
   const [conns, setConns] = useState<ConnRow[]>([])
   const [defaultConn, setDefaultConn] = useState('')
-  const [analysisEnabled, setAnalysisEnabled] = useState(true)
+  /** 高级配置：已保存值 + 草稿（草稿只在点「保存」时提交） */
+  const [advancedSaved, setAdvancedSaved] = useState<AdvancedValues>(DEFAULT_ADVANCED)
+  const [advancedDraft, setAdvancedDraft] = useState<AdvancedDraft>(() => toAdvancedDraft(DEFAULT_ADVANCED))
+  const [advancedError, setAdvancedError] = useState<string | null>(null)
+  const [advancedMessage, setAdvancedMessage] = useState<string | null>(null)
+  /** 折叠状态：连接管理默认展开、高级配置默认收起 */
+  const [connOpen, setConnOpen] = useState(DEFAULT_FOLD_STATE.connections)
+  const [advancedOpen, setAdvancedOpen] = useState(DEFAULT_FOLD_STATE.advanced)
   const [tokenStatus, setTokenStatus] = useState<Record<string, boolean>>({})
   const [editing, setEditing] = useState<string | null>(null)
   const [formOpen, setFormOpen] = useState(false)
@@ -267,10 +441,16 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
   const [form, setForm] = useState({ name: '', url: '', username: '', timeout: '30000', token: '', clearToken: false })
   const [formError, setFormError] = useState<string | null>(null)
   const [formTest, setFormTest] = useState<string | null>(null)
-  // 插件页通路：宿主给出的 Config section 原值（根 set 时保留 panel/registry 等未编辑字段）
+  // 插件页通路：宿主给出的 Config section 原值（根 set 时保留 panel 等未编辑字段）
   const sectionRef = useRef<Record<string, unknown> | undefined>(undefined)
   // 宿主文档是否接受写入（memory 模式 false → 保存禁用）
   const writable = configForm ? configForm.state.writable !== false : true
+
+  const applyAdvanced = (values: AdvancedValues) => {
+    setAdvancedSaved(values)
+    setAdvancedDraft(toAdvancedDraft(values))
+    setAdvancedError(null)
+  }
 
   const load = async () => {
     try {
@@ -278,17 +458,16 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
       const list = value.connections ?? []
       setConns(list)
       setDefaultConn(value.defaultConnection ?? '')
-      // Token 状态：仅当运行时提供 credentials API 时查询（无则视为未设置）；
-      // describe 返回形状以运行时为准，统一经 isCredConfigured 健壮解析（避免 cred.refs 非数组）
+      applyAdvanced(advancedOfSection(value as unknown as Record<string, unknown>))
+      // Token 状态：仅当运行时提供 credentials API 时查询（无则视为未设置）
       if (api) {
         const refs = list.map((c) => credentialRefOf(c.name))
         const status: Record<string, boolean> = {}
         try {
-          // 0.1.5：参数扁平化（refs 数组），返回 RemoteResult<Record<ref, CredentialInfo>>
           const res: RemoteResultLike<Record<string, CredentialInfo>> | undefined =
             refs.length > 0 ? await api.describe(refs) : undefined
-          const value = res?.ok ? res.value : undefined
-          for (const c of list) status[credentialRefOf(c.name)] = isCredConfigured(value, credentialRefOf(c.name))
+          const credValue = res?.ok ? res.value : undefined
+          for (const c of list) status[credentialRefOf(c.name)] = isCredConfigured(credValue, credentialRefOf(c.name))
         } catch {
           for (const c of list) status[credentialRefOf(c.name)] = false
         }
@@ -305,48 +484,62 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
   useEffect(() => {
     // 插件页通路：数据源 = 宿主 Config 快照（settings.get 路由不参与）
     if (configForm) {
-      const sync = () => {
-        const snap = configForm.state
-        sectionRef.current = snap.value
-        if (snap.status === 'ready' && snap.value) {
-          const s = settingsOfSection(snap.value)
-          setConns(s.connections)
-          setDefaultConn(s.defaultConnection)
-          setAnalysisEnabled(analysisEnabledOf(snap.value))
-        }
+      const snap = configForm.state
+      sectionRef.current = snap.value
+      if (snap.status === 'ready' && snap.value) {
+        const s = settingsOfSection(snap.value)
+        setConns(s.connections)
+        setDefaultConn(s.defaultConnection)
+        applyAdvanced(advancedOfSection(snap.value))
       }
-      sync()
       return
     }
     void load()
   }, [api, configForm])
 
-  /** 统一持久化通路：插件页 = 宿主 mutate（整段根 set）；设置页 = settings.update 路由。
-   *  analysis 显式传参（toggle 场景 state 更新异步，闭包读旧值）。 */
-  const persistSettings = async (next: SectionSettings, analysis: boolean = analysisEnabled): Promise<void> => {
+  /**
+   * 统一持久化通路：插件页 = 宿主 mutate（整段根 set）；其余 = settings.update 路由。
+   * 两处都带**完整**高级配置，避免整段写入把未编辑的字段覆盖掉。
+   */
+  const persistSettings = async (next: SectionSettings & { advanced: AdvancedValues }): Promise<void> => {
     if (!writable) throw new Error('当前环境不可写配置（宿主未开放该命名空间）')
     if (configForm) {
-      const ok = await configForm.mutate([sectionSetOp(sectionRef.current, { ...next, analysisEnabled: analysis })])
+      const ok = await configForm.mutate([sectionSetOp(sectionRef.current, next)])
       if (!ok) throw new Error('宿主拒绝了配置写入（可能已被他人修改，请重试）')
-      return
+    } else {
+      await updateSettings(settingsPayloadOf(next))
     }
-    await updateSettings({ defaultConnection: next.defaultConnection, connections: next.connections })
+    onChanged?.()
   }
 
-  /** 失败自动分析开关（仅插件页通路可持久化；设置页卡片不渲染该开关） */
-  const toggleAnalysis = async () => {
-    const next = !analysisEnabled
+  const advancedDirty = isAdvancedDirty(advancedDraft, advancedSaved)
+
+  /** 保存高级配置：一次校验 → 一次写入（原生通路一次 mutate = 一次插件重载） */
+  const saveAdvanced = async () => {
+    const result = validateAdvanced(advancedDraft)
+    if (result.error || !result.value) {
+      setAdvancedError(result.error ?? '高级配置校验失败')
+      return
+    }
     setBusy(true)
-    setOpMessage(null)
+    setAdvancedError(null)
+    setAdvancedMessage(null)
     try {
-      await persistSettings({ defaultConnection: defaultConn, connections: conns }, next)
-      setAnalysisEnabled(next)
-      setOpMessage(`失败自动分析已${next ? '开启' : '关闭'}`)
+      await persistSettings({ defaultConnection: defaultConn, connections: conns, advanced: result.value })
+      applyAdvanced(result.value)
+      setAdvancedMessage('已保存')
     } catch (err) {
-      setOpMessage(err instanceof Error ? err.message : String(err))
+      setAdvancedError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
+  }
+
+  /** 放弃修改：草稿回到已保存值 */
+  const resetAdvanced = () => {
+    setAdvancedDraft(toAdvancedDraft(advancedSaved))
+    setAdvancedError(null)
+    setAdvancedMessage(null)
   }
 
   const openForm = (name: string | null) => {
@@ -393,22 +586,19 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
     setFormError(null)
     try {
       const value = result.value
-      // 列表顺序 = 配置数组顺序（top-down 即「先显先存」）；新增置顶（列表首位 = 表单出现的位置），
-      // 编辑保持原位，故这里只对新连接做前置插入（默认连接不受列表顺序影响，仍按 defaultConnection 判定）。
+      // 列表顺序 = 配置数组顺序；新增置顶（列表首位 = 表单出现的位置），编辑保持原位
       const nextConns = editing
         ? conns.map((c) => (c.name === editing ? { ...value, name: value.name } : c))
         : [value, ...conns]
       const nextDefault = editing === defaultConn ? value.name : defaultConn
-      await persistSettings({ defaultConnection: nextDefault, connections: nextConns })
+      await persistSettings({ defaultConnection: nextDefault, connections: nextConns, advanced: advancedSaved })
       // Token 写入（V4 方案 A）：新增必填；编辑留空=保持不变；清除=unset
-      if (api) {
-        const ref = credentialRefOf(value.name)
-        if (editing) {
-          if (form.clearToken) unwrapRemote(await api.unset(ref), `清除凭据 ${ref} 失败`)
-          else if (form.token) unwrapRemote(await api.set(ref, form.token), `写入凭据 ${ref} 失败`)
-        } else {
-          unwrapRemote(await api.set(ref, form.token), `写入凭据 ${ref} 失败`)
-        }
+      const ref = credentialRefOf(value.name)
+      if (editing) {
+        if (form.clearToken) unwrapRemote(await api.unset(ref), `清除凭据 ${ref} 失败`)
+        else if (form.token) unwrapRemote(await api.set(ref, form.token), `写入凭据 ${ref} 失败`)
+      } else {
+        unwrapRemote(await api.set(ref, form.token), `写入凭据 ${ref} 失败`)
       }
       closeForm()
       setOpMessage(editing ? `已保存连接 ${value.name}` : `已新增连接 ${value.name}`)
@@ -425,7 +615,7 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
     setBusy(true)
     setOpMessage(null)
     try {
-      await persistSettings({ defaultConnection: name, connections: conns })
+      await persistSettings({ defaultConnection: name, connections: conns, advanced: advancedSaved })
       setDefaultConn(name)
       setOpMessage(`已将 ${name} 设为默认连接`)
     } catch (err) {
@@ -438,7 +628,7 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
   const remove = async (name: string) => {
     if (!api) return
     const ref = credentialRefOf(name)
-    if (!window.confirm(`删除连接 ${name}？（将同时清理插件保存的凭据 ${ref}；来自环境变量/.env 的 Token 无法删除，需自行清理）`)) return
+    if (!window.confirm(`删除连接 ${name}？（将同时清理插件保存的凭据 ${ref}）`)) return
     setBusy(true)
     setOpMessage(null)
     try {
@@ -447,10 +637,10 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
       await persistSettings({
         defaultConnection: defaultConn === name ? '' : defaultConn,
         connections: nextConns,
+        advanced: advancedSaved,
       })
       if (editing === name) setEditing(null)
-      // 凭据清理（方案 A）：describe 判定可写性 → unset → 复核。两次写入非原子，且凭据环节的
-      // 任何失败都不回滚已完成的删除，只在结果文案里如实报告。
+      // 凭据清理（方案 A）：describe 判定可写性 → unset → 复核；失败不回滚已完成的删除
       let note = ''
       try {
         const before = await describeCredential(api, ref)
@@ -463,7 +653,7 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
       } catch (err) {
         note = `凭据 ${ref} 清理失败：${err instanceof Error ? err.message : String(err)}`
       }
-      setOpMessage(note ? `已删除连接 ${name}（${note}）` : `已删除连接 ${name}（凭据已一并清理）`)
+      setOpMessage(note ? `已删除连接 ${name}（${note}）` : `已删除连接 ${name}`)
       await load()
     } catch (err) {
       setOpMessage(err instanceof Error ? err.message : String(err))
@@ -517,43 +707,56 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
     }
   }
 
-  /** 连接表单（新增/编辑共用）。新增：紧随顶部区，占连接卡片区首位（保存后同样置顶）；
-   *  编辑：原位替换对应连接卡片（该记录查看态 ↔ 修改态互切）。 */
+  /** 连接表单（两列栅格；URL 独占整行） */
   const renderForm = (isEdit: boolean) => (
     <div className={`jenkins_formPanel${isEdit ? ' jenkins_formPanelEdit' : ''}`} data-dsh-jenkins-panel-conn-form="">
       <div className="jenkins_formTitle">{isEdit ? `编辑连接 · ${editing}` : '新增连接'}</div>
-      <div className="jenkins_field">
-        <label>名称 <span className="jenkins_req">*</span></label>
-        <div>
-          <input value={form.name} placeholder="如 prod / test-env" maxLength={32} disabled={isEdit} onChange={(e) => setForm({ ...form, name: sanitizeConnectionName(e.target.value) })} />
-          <div className="jenkins_fieldHint">仅允许字母/数字/下划线/中划线（1–32），不与其他连接重名（大小写不敏感）。凭据 key：<code>{connectionKeyPreview(form.name)}</code></div>
-        </div>
-      </div>
-      <div className="jenkins_field">
-        <label>URL <span className="jenkins_req">*</span></label>
-        <div><input value={form.url} placeholder="https://jenkins.example.com" maxLength={2048} onChange={(e) => setForm({ ...form, url: e.target.value })} /></div>
-      </div>
-      <div className="jenkins_field">
-        <label>用户名</label>
-        <div><input value={form.username} placeholder="可选，留空则仅用 Token" maxLength={128} onChange={(e) => setForm({ ...form, username: e.target.value })} /></div>
-      </div>
-      <div className="jenkins_field">
-        <label>超时（ms）</label>
-        <div><input type="number" value={form.timeout} onChange={(e) => setForm({ ...form, timeout: e.target.value })} /></div>
-      </div>
-      <div className="jenkins_field">
-        <label>Token</label>
-        <div>
-          <input type="password" value={form.token} placeholder={isEdit ? '留空 = 保持不变' : '新增必填'} maxLength={2048} onChange={(e) => setForm({ ...form, token: e.target.value })} />
-          <div className="jenkins_fieldHint">写入 dsh 凭据服务（{connectionKeyPreview(form.name)}），不落配置、不回显明文。</div>
-        </div>
-      </div>
-      {isEdit && (
+      <div className="jenkins_fields">
         <div className="jenkins_field">
-          <label />
-          <label className="jenkins_checkRow"><input type="checkbox" checked={form.clearToken} onChange={(e) => setForm({ ...form, clearToken: e.target.checked })} /> 清除该连接已保存的 Token</label>
+          <label>名称 <span className="jenkins_req">*</span></label>
+          <div>
+            <input
+              value={form.name}
+              placeholder="prod"
+              maxLength={32}
+              disabled={isEdit}
+              onChange={(e) => setForm({ ...form, name: sanitizeConnectionName(e.target.value) })}
+            />
+          </div>
         </div>
-      )}
+        <div className="jenkins_field">
+          <label>超时（ms）</label>
+          <div><input type="number" value={form.timeout} onChange={(e) => setForm({ ...form, timeout: e.target.value })} /></div>
+        </div>
+        <div className="jenkins_field jenkins_fieldWide">
+          <label>URL <span className="jenkins_req">*</span></label>
+          <div><input value={form.url} placeholder="https://jenkins.example.com" maxLength={2048} onChange={(e) => setForm({ ...form, url: e.target.value })} /></div>
+        </div>
+        <div className="jenkins_field">
+          <label>用户名</label>
+          <div><input value={form.username} placeholder="可选" maxLength={128} onChange={(e) => setForm({ ...form, username: e.target.value })} /></div>
+        </div>
+        <div className="jenkins_field">
+          <label>Token</label>
+          <div>
+            <input
+              type="password"
+              value={form.token}
+              placeholder={isEdit ? '留空 = 保持不变' : '必填'}
+              maxLength={2048}
+              onChange={(e) => setForm({ ...form, token: e.target.value })}
+            />
+          </div>
+        </div>
+        {isEdit && (
+          <div className="jenkins_field jenkins_fieldWide">
+            <label />
+            <label className="jenkins_checkRow">
+              <input type="checkbox" checked={form.clearToken} onChange={(e) => setForm({ ...form, clearToken: e.target.checked })} /> 清除已保存的 Token
+            </label>
+          </div>
+        )}
+      </div>
       <div className="jenkins_formOps">
         <button type="button" className="jenkins_pillBtn jenkins_pillBtnPrimary" onClick={save} disabled={busy || !writable}>{busy ? '保存中…' : '保存'}</button>
         <button type="button" className="jenkins_pillBtn" onClick={closeForm} disabled={busy}>取消</button>
@@ -563,6 +766,73 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
       {formError && <div className="jenkins_formErr">{formError}</div>}
     </div>
   )
+
+  /** 高级配置区块（草稿 + 保存/放弃；数值项两列栅格） */
+  const renderAdvanced = () => (
+    <div className="jenkins_advPanel" data-dsh-jenkins-panel-advanced="">
+      <div className="jenkins_fields">
+        <div className="jenkins_field jenkins_fieldSwitch">
+          <label>
+            <span className="jenkins_fieldLabelText">失败自动分析</span>
+          </label>
+          <div>
+            <button
+              type="button"
+              className={advancedDraft.enabled ? 'jenkins_switch jenkins_switchOn' : 'jenkins_switch'}
+              role="switch"
+              aria-checked={advancedDraft.enabled}
+              aria-label="失败自动分析"
+              onClick={() => setAdvancedDraft({ ...advancedDraft, enabled: !advancedDraft.enabled })}
+              disabled={busy || !writable}
+            >
+              <span className="jenkins_switchKnob" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        {ADVANCED_NUMBER_KEYS.map((key) => {
+          const rule = ADVANCED_RULES[key]
+          return (
+            <div className="jenkins_field" key={key}>
+              <label>
+                <span className="jenkins_fieldLabelText">{rule.label}</span>
+                {key === 'tailLines' && <InfoTip text="分析失败构建时首次拉取日志行数" />}
+              </label>
+              <div className="jenkins_inputRow">
+                <input
+                  type="number"
+                  min={rule.min}
+                  max={rule.max}
+                  step={1}
+                  value={advancedDraft[key]}
+                  onChange={(e) => setAdvancedDraft({ ...advancedDraft, [key]: e.target.value })}
+                  disabled={busy || !writable}
+                />
+                <span className="jenkins_unit">{rule.unit}</span>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+      {advancedError && <div className="jenkins_formErr" role="alert">{advancedError}</div>}
+      <div className="jenkins_formOps jenkins_foldOps">
+        {advancedMessage && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>{advancedMessage}</span>}
+        {!writable && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>当前环境不可写配置</span>}
+        <button
+          type="button"
+          className="jenkins_pillBtn jenkins_pillBtnPrimary"
+          onClick={saveAdvanced}
+          disabled={busy || !writable || !advancedDirty}
+        >
+          {busy ? '保存中…' : '保存'}
+        </button>
+        <button type="button" className="jenkins_pillBtn" onClick={resetAdvanced} disabled={busy || !advancedDirty}>
+          放弃修改
+        </button>
+      </div>
+    </div>
+  )
+
+  const block = connectionBlockState({ connections: conns, defaultConnection: defaultConn, formOpen, editing })
 
   if (loadError && conns.length === 0) {
     return (
@@ -574,88 +844,98 @@ export function SettingsCard({ api, configForm }: SettingsCardProps) {
 
   return (
     <div className="jenkins_settingsCard" data-dsh-jenkins-panel-settings="">
-      {/* 顶部区：第一行说明独占、第二行「操作提示 + ＋ 新增连接」同排（提示靠左、按钮靠右；
-          新增/编辑表单随其后落在卡片区首位） */}
-      <div className="jenkins_settingsHead">
-        <div className="jenkins_settingDesc">连接元数据（名称/URL/用户名/超时）走插件配置（settings）；每连接 API Token 存 dsh 凭据服务（credential-ref），明文不落配置、不回显。</div>
-        <div className="jenkins_toolbar">
-          {opMessage && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>{opMessage}</span>}
-          <button type="button" className="jenkins_pillBtn jenkins_pillBtnPrimary" onClick={() => openForm(null)} disabled={busy}>＋ 新增连接</button>
-        </div>
-      </div>
-      {/* 新增态：表单紧随顶部区，落在连接卡片区首位；提交后新连接也置顶（见 save 的 conns 前置插入） */}
-      {formOpen && editing === null && renderForm(false)}
-
-      {configForm && (
-        <div className="jenkins_connCard" data-dsh-jenkins-panel-analysis-toggle="">
-          <div className="jenkins_connCardTop">
-            <span className="jenkins_connCardName">失败自动分析</span>
-            <span className={analysisEnabled ? 'jenkins_testResult jenkins_testOk' : 'jenkins_testResult jenkins_testFail'}>
-              <span className="jenkins_testDot" />
-              {analysisEnabled ? '已开启' : '已关闭'}
-            </span>
-          </div>
-          <div className="jenkins_connCardKv">
-            <span className="jenkins_kvKey">说明</span>
-            <span className="jenkins_connCardV">对话触发的构建失败（FAILURE）后，自动向触发会话回推只读分析任务书（可随时关闭）</span>
-          </div>
-          <div className="jenkins_ops">
-            <button type="button" className="jenkins_pillBtn" onClick={toggleAnalysis} disabled={busy || !writable}>
-              {analysisEnabled ? '关闭' : '开启'}
+      {/* ── 块 1：连接管理（默认展开；表单态只留表单） ── */}
+      <section className="jenkins_fold" data-open={connOpen || undefined} data-dsh-jenkins-panel-conn-block="">
+        <div className="jenkins_foldHead">
+          <button
+            type="button"
+            className="jenkins_foldToggle"
+            aria-expanded={connOpen}
+            onClick={() => setConnOpen((open) => !open)}
+          >
+            <span className="jenkins_twist" aria-hidden="true">{connOpen ? '▾' : '▸'}</span>
+            <span className="jenkins_foldName">连接管理</span>
+            <span className="jenkins_foldMeta">{block.meta}</span>
+          </button>
+          {connOpen && block.showAdd && (
+            <button
+              type="button"
+              className="jenkins_pillBtn jenkins_pillBtnPrimary"
+              onClick={() => openForm(null)}
+              disabled={busy}
+            >
+              ＋ 新增连接
             </button>
-            {!writable && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>当前环境不可写配置</span>}
-          </div>
+          )}
         </div>
-      )}
-
-      {conns.map((c) => {
-        const ref = credentialRefOf(c.name)
-        const tokenSet = tokenStatus[ref] === true
-        // 编辑态：该连接卡片原位替换为修改表单（保存/取消后恢复查看卡片）
-        if (formOpen && editing === c.name) {
-          return <div key={c.name}>{renderForm(true)}</div>
-        }
-        return (
-          <div key={c.name} className="jenkins_connCard">
-            <div className="jenkins_connCardTop">
-              <span className="jenkins_connCardName">{c.name}</span>
-              {c.name === defaultConn && <span className="jenkins_badge jenkins_badgeDefault">默认</span>}
-              <span className={tokenSet ? 'jenkins_testResult jenkins_testOk' : 'jenkins_testResult jenkins_testFail'}>
-                <span className="jenkins_testDot" />
-                {tokenSet ? 'Token 已设置' : 'Token 未设置'}
-              </span>
-            </div>
-            <div className="jenkins_connCardKv">
-              <span className="jenkins_kvKey">URL</span><span className="jenkins_connCardV">{c.url}</span>
-              <span className="jenkins_kvKey">用户名</span><span className="jenkins_connCardV">{c.username || '—（仅 Token）'}</span>
-              <span className="jenkins_kvKey">超时</span><span className="jenkins_connCardV">{(c.timeout / 1000).toFixed(0)}s</span>
-            </div>
-            <div className="jenkins_ops">
-              <button type="button" className="jenkins_pillBtn" onClick={() => runCardTest(c.name)} disabled={busy}>测试</button>
-              <button type="button" className="jenkins_pillBtn" onClick={() => openForm(c.name)} disabled={busy}>编辑</button>
-              {c.name !== defaultConn && (
-                <button type="button" className="jenkins_pillBtn" onClick={() => setDefault(c.name)} disabled={busy || !writable}>设为默认</button>
-              )}
-              <button type="button" className="jenkins_pillBtn jenkins_pillBtnDanger" onClick={() => remove(c.name)} disabled={busy || !writable}>删除</button>
-            </div>
+        {connOpen && (
+          <div className="jenkins_foldBody">
+            {formOpen && renderForm(editing !== null)}
+            {block.showList &&
+              conns.map((c) => {
+                const ref = credentialRefOf(c.name)
+                const tokenSet = tokenStatus[ref] === true
+                return (
+                  <div key={c.name} className="jenkins_connCard">
+                    <div className="jenkins_connCardTop">
+                      <span className="jenkins_connCardName">{c.name}</span>
+                      {c.name === defaultConn && <span className="jenkins_badge jenkins_badgeDefault">默认</span>}
+                      <span className={tokenSet ? 'jenkins_testResult jenkins_testOk' : 'jenkins_testResult jenkins_testFail'}>
+                        <span className="jenkins_testDot" />
+                        {tokenSet ? 'Token 已设置' : 'Token 未设置'}
+                      </span>
+                    </div>
+                    <div className="jenkins_connCardKv">
+                      <span className="jenkins_kvKey">URL</span><span className="jenkins_connCardV">{c.url}</span>
+                      <span className="jenkins_kvKey">用户名</span><span className="jenkins_connCardV">{c.username || '—'}</span>
+                      <span className="jenkins_kvKey">超时</span><span className="jenkins_connCardV">{(c.timeout / 1000).toFixed(0)}s</span>
+                    </div>
+                    <div className="jenkins_ops">
+                      <button type="button" className="jenkins_pillBtn" onClick={() => runCardTest(c.name)} disabled={busy}>测试</button>
+                      <button type="button" className="jenkins_pillBtn" onClick={() => openForm(c.name)} disabled={busy}>编辑</button>
+                      {c.name !== defaultConn && (
+                        <button type="button" className="jenkins_pillBtn" onClick={() => setDefault(c.name)} disabled={busy || !writable}>设为默认</button>
+                      )}
+                      <button type="button" className="jenkins_pillBtn jenkins_pillBtnDanger" onClick={() => remove(c.name)} disabled={busy || !writable}>删除</button>
+                    </div>
+                  </div>
+                )
+              })}
+            {opMessage && <div className="jenkins_opMessage">{opMessage}</div>}
+            {loadError && <div className="jenkins_tnodeError">{loadError}</div>}
           </div>
-        )
-      })}
+        )}
+      </section>
 
-      {loadError && <div className="jenkins_tnodeError">{loadError}</div>}
-      <div className="jenkins_note">删除连接会一并清理插件保存的凭据；来自环境变量/.env 的 Token 不在插件可写层，需自行清理。Token 永不回显明文。</div>
+      {/* ── 块 2：高级配置（默认收起；连接表单打开时整块隐藏） ── */}
+      {block.showAdvanced && (
+        <section className="jenkins_fold" data-open={advancedOpen || undefined} data-dsh-jenkins-panel-advanced-block="">
+          <div className="jenkins_foldHead">
+            <button
+              type="button"
+              className="jenkins_foldToggle"
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen((open) => !open)}
+            >
+              <span className="jenkins_twist" aria-hidden="true">{advancedOpen ? '▾' : '▸'}</span>
+              <span className="jenkins_foldName">高级配置</span>
+              <span className="jenkins_foldMeta">{advancedSummary(advancedSaved)}</span>
+              {advancedDirty && <span className="jenkins_badge jenkins_badgePending">未保存</span>}
+            </button>
+          </div>
+          {advancedOpen && <div className="jenkins_foldBody">{renderAdvanced()}</div>}
+        </section>
+      )}
     </div>
   )
 }
 
 /**
- * 注册设置卡片（index.tsx 三 effect 之一）：settings.section 分区（id=dsh-jenkins-panel、order 200、
- * label「Jenkins 连接」），inject 注入 connection api 面；slot 类型面未装 → key 断言 + 参数放宽
- * （as never，同 M2-02 模式），行为以 3080 实页验证为准。
+ * 注册设置卡片：settings.section 分区（id=dsh-jenkins-panel、order 200、label「Jenkins 连接」），
+ * inject 注入凭据 api 面；slot 类型面未装 → key 断言 + 参数放宽（as never），行为以实页验证为准。
  */
 export function registerSettingsCard(ctx: ClientContext): () => void {
   // 0.1.5：凭据面在 ctx.remote.credentials（ctx.connection.api 已移除）。
-  // ctx.remote 由 @deepseek-ai/dsh-api-gateway 提供，本工程不装其类型面 → 宽松断言。
   const api = (ctx as unknown as { remote?: RemoteFace }).remote?.credentials ?? null
   return ctx.slots.inject(SETTINGS_SECTION_SLOT, () =>
     ctx.slots.register(

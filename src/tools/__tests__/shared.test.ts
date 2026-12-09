@@ -1,5 +1,5 @@
 /**
- * 工具层共享助手直测（FIN-M3-02 阶段 2 补齐）
+ * 工具层共享助手直测（补齐）
  *
  * 覆盖此前仅被间接覆盖的 shared.ts 导出：
  * - queueIdFromUrl（Location 头 → queueId 解析；无匹配/空 → undefined）

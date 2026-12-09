@@ -1,5 +1,5 @@
 /**
- * Job 类工具单测（HOST-M1-06）：jenkins_job_list/search/resolve/info/params。
+ * Job 类工具单测：jenkins_job_list/search/resolve/info/params。
  * 覆盖：契约字段、connection 透传、名称过滤、搜索/解析多候选语义。
  */
 import { describe, expect, it, vi } from 'vitest'
@@ -59,7 +59,7 @@ describe('jenkins_job_search', () => {
       exactMatch: boolean
     }
     expect(value.matches[0].fullName).toBe('project/deploy') // displayName 精确 → 最高分
-    expect(value.matches[0].score).toBe(90) // resolver 评分档位：displayName 严格等值（HOST-M1-04）
+    expect(value.matches[0].score).toBe(90) // resolver 评分档位：displayName 严格等值
     expect(value.matches[0].matchReason).toBe('displayName 精确匹配')
     expect(value.total).toBe(2) // 发布部署 也命中（名称包含）
     expect(value.exactMatch).toBe(true)

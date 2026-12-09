@@ -1,0 +1,34 @@
+version: 2
+
+updates:
+  # 运行时与开发依赖
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      dsh:
+        patterns:
+          - '@deepseek-ai/*'
+      react:
+        patterns:
+          - react
+          - react-dom
+          - '@types/react'
+          - '@types/react-dom'
+      dev-tooling:
+        dependency-type: development
+        patterns:
+          - eslint*
+          - typescript*
+          - tsup
+          - esbuild
+          - vitest
+
+  # GitHub Actions 版本
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

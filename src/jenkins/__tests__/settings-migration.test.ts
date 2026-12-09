@@ -1,12 +1,13 @@
 /**
- * 设置收编（0.2.0 存储归一）单测：settings.json → 插件 Config（profile patch）
+ * 设置收编（0.2.0 存储归一 + 0.3.0 高级配置载荷）单测
  *
- * 覆盖 adoptOrMigrateSaved 四分支：
- * - 无文件/损坏 → 生效值 = Config（不触 editor）；
- * - 有文件 + editor 可用 → writeConnectionsToConfig 收编（edit 仅覆盖连接字段、
- *   保留 current 其余手改字段）+ 文件归档（.migrated），再次读取 = null（幂等）；
- * - editor 缺席 / 定位不到条目 / edit 抛错 → 降级文件优先内存合并（不归档）。
- * ConfigEditorFace 以内存桩替代；文件用真实临时目录（与 legacy-migration.test 同口径）。
+ * 覆盖：
+ * - `adoptOrMigrateSaved` 四分支：无文件/损坏 → Config；有文件 + editor → 整段收编
+ *   （只写文件里**实际存在**的字段，保留 current 其余手改字段）+ 归档（幂等）；
+ *   editor 缺席/定位不到/edit 抛错 → 降级为文件优先合并；
+ * - 关键口径：旧 settings.json 只有连接二字段时，高级字段必须**回落 Config**，
+ *   不得被当成“用户清空”；
+ * - `normalizeAdvanced`：字段缺席不产出、在场非法 fail-loud、越界钳制。
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -14,12 +15,35 @@ import { join } from 'node:path'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { adoptOrMigrateSaved, loadSettings, type ConfigEditorFace } from '../settings.js'
+import {
+  adoptOrMigrateSaved,
+  clampAdvancedNumber,
+  loadSettings,
+  normalizeAdvanced,
+  writeSettingsToConfig,
+  type ConfigEditorFace,
+  type SettingsPayload,
+} from '../settings.js'
 
-const CONFIG = { defaultConnection: 'default', connections: [] as Array<{ name: string; url: string; username?: string; timeout: number }> }
-const SAVED = {
+/** 组合层（Config）取值：连接为空 + 高级配置默认值 */
+const CONFIG: SettingsPayload = {
+  defaultConnection: 'default',
+  connections: [],
+  analysis: { enabled: true, tailLines: 100 },
+  registry: { maxPerSession: 200, ttlDays: 30, pollIntervalMs: 15_000 },
+}
+
+/** 旧格式文件内容：只有连接二字段 */
+const SAVED: SettingsPayload = {
   defaultConnection: 'prod',
   connections: [{ name: 'prod', url: 'https://prod.example.com', username: 'ci', timeout: 30_000 }],
+}
+
+/** 新格式文件内容：带高级配置 */
+const SAVED_FULL: SettingsPayload = {
+  ...SAVED,
+  analysis: { enabled: false, tailLines: 500 },
+  registry: { maxPerSession: 500, ttlDays: 7, pollIntervalMs: 5_000 },
 }
 
 const dirs: string[] = []
@@ -51,11 +75,11 @@ function stubEditor(options?: { entryName?: string; fail?: boolean }) {
 }
 
 describe('adoptOrMigrateSaved（settings.json → Config 收编）', () => {
-  it('无文件 → 生效值 = Config，不触 editor', async () => {
+  it('无文件 → 生效值 = Config（含高级配置），不触 editor', async () => {
     const file = await tempFile(null)
     const editor = stubEditor()
     const res = await adoptOrMigrateSaved({ file, config: CONFIG, editor, ownPackageName: 'dsh-jenkins-panel' })
-    expect(res).toEqual({ settings: { defaultConnection: 'default', connections: [] }, migrated: false })
+    expect(res).toEqual({ settings: CONFIG, migrated: false })
     expect(editor.edits).toHaveLength(0)
   })
 
@@ -63,17 +87,18 @@ describe('adoptOrMigrateSaved（settings.json → Config 收编）', () => {
     const file = await tempFile('{not json')
     const res = await adoptOrMigrateSaved({ file, config: CONFIG, editor: stubEditor(), ownPackageName: 'dsh-jenkins-panel' })
     expect(res.migrated).toBe(false)
-    expect(res.settings.defaultConnection).toBe('default')
+    expect(res.settings).toEqual(CONFIG)
   })
 
-  it('有文件 + editor 可用 → 收编（仅覆盖连接字段，保留其余手改字段）+ 归档（幂等）', async () => {
+  it('旧格式文件（仅连接）+ editor → 只写连接字段、保留其余手改字段；高级字段回落 Config', async () => {
     const file = await tempFile(JSON.stringify(SAVED))
     const editor = stubEditor()
     const res = await adoptOrMigrateSaved({ file, config: CONFIG, editor, ownPackageName: 'dsh-jenkins-panel' })
     expect(res.migrated).toBe(true)
-    expect(res.settings).toEqual(SAVED)
+    // 生效值：连接取文件，高级配置取 Config（文件里没有，不能当作清空）
+    expect(res.settings).toEqual({ ...SAVED, analysis: CONFIG.analysis, registry: CONFIG.registry })
     expect(editor.edits).toHaveLength(1)
-    // current 的其余字段保留；连接字段覆盖为文件值
+    // 写入的 Config 变更：current 其余字段原样保留，只有连接被覆盖（高级字段没写）
     expect(editor.edits[0].written).toEqual({
       panel: { defaultWidth: 560 },
       registry: { maxPerSession: 200 },
@@ -86,10 +111,24 @@ describe('adoptOrMigrateSaved（settings.json → Config 收编）', () => {
     expect(again.migrated).toBe(false)
   })
 
-  it('editor 缺席 → 降级文件优先内存合并（不归档）', async () => {
+  it('新格式文件（含高级配置）+ editor → 高级字段逐层合并写入 Config', async () => {
+    const file = await tempFile(JSON.stringify(SAVED_FULL))
+    const editor = stubEditor()
+    const res = await adoptOrMigrateSaved({ file, config: CONFIG, editor, ownPackageName: 'dsh-jenkins-panel' })
+    expect(res.migrated).toBe(true)
+    expect(res.settings).toEqual(SAVED_FULL)
+    // registry 与 current 里的同名对象浅合并（保留未编辑的键）
+    expect(editor.edits[0].written).toMatchObject({
+      analysis: SAVED_FULL.analysis,
+      registry: SAVED_FULL.registry,
+    })
+    expect(editor.edits[0].written.panel).toEqual({ defaultWidth: 560 })
+  })
+
+  it('editor 缺席 → 文件优先合并（高级字段缺失回落 Config，不归档）', async () => {
     const file = await tempFile(JSON.stringify(SAVED))
     const res = await adoptOrMigrateSaved({ file, config: CONFIG, editor: undefined, ownPackageName: 'dsh-jenkins-panel' })
-    expect(res).toEqual({ settings: SAVED, migrated: false })
+    expect(res).toEqual({ settings: { ...SAVED, analysis: CONFIG.analysis, registry: CONFIG.registry }, migrated: false })
     await expect(loadSettings(file)).resolves.toEqual(SAVED)
   })
 
@@ -97,7 +136,8 @@ describe('adoptOrMigrateSaved（settings.json → Config 收编）', () => {
     const file = await tempFile(JSON.stringify(SAVED))
     const editor = stubEditor({ entryName: 'other-plugin' })
     const res = await adoptOrMigrateSaved({ file, config: CONFIG, editor, ownPackageName: 'dsh-jenkins-panel' })
-    expect(res).toEqual({ settings: SAVED, migrated: false })
+    expect(res.migrated).toBe(false)
+    expect(res.settings).toEqual({ ...SAVED, analysis: CONFIG.analysis, registry: CONFIG.registry })
     await expect(loadSettings(file)).resolves.toEqual(SAVED)
   })
 
@@ -111,8 +151,62 @@ describe('adoptOrMigrateSaved（settings.json → Config 收编）', () => {
       ownPackageName: 'dsh-jenkins-panel',
       logger,
     })
-    expect(res).toEqual({ settings: SAVED, migrated: false })
+    expect(res.migrated).toBe(false)
     expect(logger).toHaveBeenCalledWith(expect.stringContaining('收编失败'))
     await expect(loadSettings(file)).resolves.toEqual(SAVED)
+  })
+})
+
+describe('normalizeAdvanced（高级配置归一）', () => {
+  it('字段缺席 → 不产出（不覆盖已有值）', () => {
+    expect(normalizeAdvanced({})).toEqual({})
+    expect(normalizeAdvanced({ analysis: undefined, registry: undefined })).toEqual({})
+  })
+
+  it('越界钳制、小数四舍五入', () => {
+    expect(clampAdvancedNumber(0, 'x', 1, 1000)).toBe(1)
+    expect(clampAdvancedNumber(99999, 'x', 1, 1000)).toBe(1000)
+    expect(clampAdvancedNumber(12.6, 'x', 1, 100)).toBe(13)
+    expect(
+      normalizeAdvanced({
+        analysis: { enabled: true, tailLines: 0 },
+        registry: { maxPerSession: 1, ttlDays: 99999, pollIntervalMs: 10 },
+      }),
+    ).toEqual({
+      analysis: { enabled: true, tailLines: 1 },
+      registry: { maxPerSession: 10, ttlDays: 3650, pollIntervalMs: 1000 },
+    })
+  })
+
+  it('形状非法 → fail-loud', () => {
+    expect(() => normalizeAdvanced({ analysis: 'x' })).toThrow(/analysis 必须是对象/)
+    expect(() => normalizeAdvanced({ analysis: { enabled: 'yes', tailLines: 1 } })).toThrow(/enabled 必须是布尔值/)
+    expect(() => normalizeAdvanced({ registry: { maxPerSession: 'x', ttlDays: 1, pollIntervalMs: 15_000 } })).toThrow(
+      /maxPerSession 必须是数字/,
+    )
+  })
+})
+
+describe('writeSettingsToConfig（整段写入）', () => {
+  it('缺省高级字段时不写入它们（保留 Config 现有值）', async () => {
+    const editor = stubEditor()
+    await writeSettingsToConfig(editor, 'dsh-jenkins-panel', SAVED)
+    expect(editor.edits[0].written).toEqual({
+      panel: { defaultWidth: 560 },
+      registry: { maxPerSession: 200 },
+      defaultConnection: 'prod',
+      connections: SAVED.connections,
+    })
+  })
+
+  it('载有高级字段时浅合并到同名对象上', async () => {
+    const editor = stubEditor()
+    await writeSettingsToConfig(editor, 'dsh-jenkins-panel', { ...SAVED, registry: { ttlDays: 7 } as never })
+    expect(editor.edits[0].written.registry).toEqual({ maxPerSession: 200, ttlDays: 7 })
+  })
+
+  it('定位不到插件条目 → 抛错（调用方降级）', async () => {
+    const editor = stubEditor({ entryName: 'other' })
+    await expect(writeSettingsToConfig(editor, 'dsh-jenkins-panel', SAVED)).rejects.toThrow(/未在 profile patch/)
   })
 })

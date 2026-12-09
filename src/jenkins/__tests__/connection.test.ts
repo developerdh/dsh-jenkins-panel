@@ -1,5 +1,5 @@
 /**
- * 连接层单测（HOST-M1-03）
+ * 连接层单测
  *
  * 覆盖：refOf 派生、registry resolve（默认兜底/显式/未找到/has）、
  * clientFor（token 组装、无 token 抛 NoCredentialError、未找到连接）、

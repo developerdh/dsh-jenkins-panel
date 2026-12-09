@@ -1,5 +1,5 @@
 /**
- * 构建详情纯函数单测（CLIENT-M2-06 阶段 7）
+ * 构建详情纯函数单测
  *
  * 覆盖：状态→操作按钮显隐（opButtonsFor）、日志请求参数契约（logQueryFor，红线：
  * tail/limit 必带）、失败行判定（isErrorLine）、耗时/时间格式化、产物下载 URL、

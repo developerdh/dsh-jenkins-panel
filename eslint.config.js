@@ -1,4 +1,4 @@
-// dsh-jenkins ESLint flat config（HOST-M1-01）
+// dsh-jenkins-panel ESLint flat config
 // 仅启用 typescript-eslint recommended（非类型检查模式），覆盖 src/tests 及工程配置文件；
 // lib/、dist/、.pnpm-cache/ 等产物目录忽略。
 import tseslint from 'typescript-eslint'

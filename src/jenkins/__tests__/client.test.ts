@@ -1,5 +1,5 @@
 /**
- * JenkinsClient 单测（HOST-M1-02）
+ * JenkinsClient 单测
  *
  * 用自定义 axios adapter 注入响应/错误，断言请求的 URL 拼装、tree 参数、
  * 认证头、form 编码、consoleText 分页切片与 §7 错误映射。
@@ -333,7 +333,7 @@ describe('错误映射（§7 逐条）', () => {
   })
 })
 
-describe('实时日志增量（progressiveText，阶段 8）', () => {
+describe('实时日志增量（progressiveText）', () => {
   it('first call: start=0, reads X-Text-Size as nextStart and X-More-Data', async () => {
     const seen: AxiosRequestConfig[] = []
     const client = createClient((cfg) => {
@@ -391,7 +391,7 @@ describe('ping', () => {
   })
 })
 
-describe('缺口补齐（FIN-M3-02）', () => {
+describe('缺口补齐', () => {
   it('downloadArtifact URL-encodes each relativePath segment and passes response headers', async () => {
     const seen: AxiosRequestConfig[] = []
     const client = createClient((cfg) => {

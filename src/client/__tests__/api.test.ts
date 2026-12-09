@@ -1,7 +1,7 @@
 /**
- * client 侧 /jenkins/api/* 封装契约（FIN-M3-02 阶段 2 补齐）
+ * client 侧 /jenkins/api/* 封装契约（补齐）
  *
- * api.ts 是面板调用 host 路由的唯一入口（docs §5 契约的 client 镜像），此前无直接单测。
+ * api.ts 是面板调用 host 路由的唯一入口（接口文档 §5 契约的 client 镜像），此前无直接单测。
  * 覆盖：
  * - callApi 信封解包：ok=true → value；ok=false → 抛用户友好错误（§5 统一信封）；
  * - 各域函数请求形状：method、body（sessionId/connection 合并、参数透传）；
@@ -99,7 +99,7 @@ describe('isNotFoundError（404 语义判定：构建详情「记录失效」分
   })
 })
 
-describe('conn / folder / search 域（M2-04 任务视图）', () => {
+describe('conn / folder / search 域（任务视图）', () => {
   it('listConnections hits conn.list without extra params', async () => {
     mockFetchOnce({ ok: true, value: [{ name: 'prod', isDefault: true, hasToken: true }] })
     const list = await listConnections({ sessionId: 's1' })
@@ -126,7 +126,7 @@ describe('conn / folder / search 域（M2-04 任务视图）', () => {
   })
 })
 
-describe('build.* 域（M2-06 构建详情）', () => {
+describe('build.* 域（构建详情）', () => {
   it('fetchBuildStatus sends jobName/buildNumber', async () => {
     mockFetchOnce({ ok: true, value: { number: 5, url: 'u' } })
     await fetchBuildStatus('prod', 'deploy', 5)
@@ -182,7 +182,7 @@ describe('build.* 域（M2-06 构建详情）', () => {
   })
 })
 
-describe('job.* / build.history 域（M2-05 任务详情）', () => {
+describe('job.* / build.history 域（任务详情）', () => {
   it('fetchJobInfo / fetchJobParams hit job.info / job.params', async () => {
     mockFetchOnce({ ok: true, value: { name: 'j', fullName: 'j', url: 'u', buildable: true, inQueue: false, nextBuildNumber: 2, builds: [], property: [] } })
     await fetchJobInfo('prod', 'deploy')
@@ -202,7 +202,7 @@ describe('job.* / build.history 域（M2-05 任务详情）', () => {
   })
 })
 
-describe('triggered.* 域（M2-03 总览）', () => {
+describe('triggered.* 域（总览）', () => {
   it('fetchTriggeredList passes sessionId/workspace/connection/status/limit/offset', async () => {
     mockFetchOnce({ ok: true, value: { records: [], total: 0 } })
     await fetchTriggeredList({ sessionId: 's1', workspace: 'current', connection: 'prod', status: ['ok', 'fail'], limit: 20, offset: 0 })
@@ -221,7 +221,7 @@ describe('triggered.* 域（M2-03 总览）', () => {
   })
 })
 
-describe('conn.test / credentialRefOf（M2-07 设置卡片）', () => {
+describe('conn.test / credentialRefOf（设置卡片）', () => {
   it('testConnection hits conn.test with optional connection', async () => {
     mockFetchOnce({ ok: true, value: { ok: true, message: '连接正常（12ms）', latencyMs: 12 } })
     const r = await testConnection('prod')
@@ -237,7 +237,7 @@ describe('conn.test / credentialRefOf（M2-07 设置卡片）', () => {
   })
 })
 
-describe('settings / conn.test inline（CLIENT-M2-07 修复）', () => {
+describe('settings / conn.test inline', () => {
   it('fetchSettings hits settings.get', async () => {
     const value = { defaultConnection: 'prod', connections: [{ name: 'prod', url: 'https://j.example.com', timeout: 30_000 }] }
     mockFetchOnce({ ok: true, value })

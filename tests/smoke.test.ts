@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { apply, Config, inject, name, type ConfigShape } from '../src/index.js'
 
-describe('dsh-jenkins-panel host entry (HOST-M1-01 scaffold smoke)', () => {
+describe('dsh-jenkins-panel host entry (host entry smoke)', () => {
   it('exports plugin identity', () => {
     expect(name).toBe('dsh-jenkins-panel')
     expect(typeof apply).toBe('function')

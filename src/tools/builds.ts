@@ -1,7 +1,7 @@
 /**
- * 构建类工具（HOST-M1-06）：jenkins_build_trigger/status/info/log/history/history_all/retry/cancel/delete/artifacts（10 个）
+ * 构建类工具：jenkins_build_trigger/status/info/log/history/history_all/retry/cancel/delete/artifacts（10 个）
  *
- * 契约来源：docs/interface-and-data-model.md §3/§4/§7。
+ * 契约来源：docs/design/interface-and-data-model.md §3/§4/§7。
  * - build_trigger 顺序（architecture §2.3）：解析名称 → 现拉参数 → 校验/合并 → 触发；
  *   成功后写触发记录注册表（recordTriggered，会话上下文缺失则跳过）；
  *   **不提供 wait 入口（用户要求取消）**：恒不等待、触发即返回 { queueId? }；

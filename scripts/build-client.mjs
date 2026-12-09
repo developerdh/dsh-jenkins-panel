@@ -1,5 +1,5 @@
 /**
- * dsh-jenkins-panel client bundle 构建（FIN-M3-01 阶段 1 修复）
+ * dsh-jenkins-panel client bundle 构建（修复）
  *
  * dsh web 的 client 模块系统要求每个 bundle 的 client 半以
  * `window.__ModuleLoader__.load({ id, factory: (require) => ... })` 格式交付

@@ -1,5 +1,5 @@
 /**
- * conn-switcher / jobs-view 纯函数单测（CLIENT-M2-04 阶段 7）
+ * conn-switcher / jobs-view 纯函数单测
  *
  * 覆盖：横向溢出判定（hasOverflow）、连接默认排序（orderConnections）。
  */

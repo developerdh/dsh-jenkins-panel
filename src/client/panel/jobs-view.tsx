@@ -1,12 +1,12 @@
 /**
- * 面板「任务」视图（CLIENT-M2-04；docs/architecture.md §3.3、prototype renderJobs 口径）
+ * 面板「任务」视图（docs/design/architecture.md §3.3）
  *
  * 结构：连接切换器（conn-switcher，横向滚动）+ 搜索框 + 多层级文件夹树（folder-tree，
  * 懒加载/搜索展开命中分支）。数据源 `conn.list` / `folder.tree` / `jobs.search`。
  *
  * - 默认连接排最前（原型 connList 顺序）；无默认连接取列表首个；
  * - 连接切换 → 树整体重置（folder-tree key=connection）；
- * - 任务点击 → onOpenJob 上抛（→ CLIENT-M2-05 任务详情）。
+ * - 任务点击 → onOpenJob 上抛（→ 任务详情）。
  */
 import { useEffect, useState } from 'react'
 

@@ -1,8 +1,8 @@
 /**
- * Jenkins REST 客户端（移植自 docs/interface-and-data-model.md §4 映射表）
+ * Jenkins REST 客户端（移植自 docs/design/interface-and-data-model.md §4 映射表）
  *
  * 关键改造（architecture §2.2）：去掉「配置文件/env 变量」来源——本客户端只接收已解析的
- * `{ url, username, token, timeout }`（由 HOST-M1-03 connection.ts 构造），
+ * `{ url, username, token, timeout }`（由 connection.ts 构造），
  * 不感知 dsh 配置与凭据服务。
  *
  * 覆盖 §4 映射表全部行：job_list/job_info/job_params/folder.tree/jobs.search、
@@ -10,11 +10,11 @@
  * queue_list/cancel、workspace_info/cleanup、view_list/jobs。
  * 错误统一经 `mapError` 映射为 JenkinsApiError（message 逐条对齐 §7 错误模型）。
  *
- * 实现期记录（详见 HOST-M1-02 变更记录）：
+ * 实现期记录（详见变更记录）：
  * - 默认 buildNumber 用 Jenkins `lastBuild` 别名（/job/<n>/lastBuild/...），免二次请求；
  * - workspace 探测用 GET（只读语义；§4 记 POST /ws 无实际语义，cleanup 仍为 POST doWipeOutWorkspace）；
  * - build_history 用 tree 范围 `builds[...]{0,cap}` + 客户端状态过滤（§4 `{start=0}` 语焉不详）；
- * - Jenkins CSRF crumb 未处理（已知缺口：开启 CSRF 时 POST 可能 403，留待 HOST-M1-09/FIN-M3-02）。
+ * - Jenkins CSRF crumb 未处理（已知缺口：开启 CSRF 时 POST 可能 403，留待后续补齐）。
  */
 import axios, { type AxiosAdapter, type AxiosInstance, type AxiosRequestConfig } from 'axios'
 import type { Readable } from 'node:stream'
@@ -364,8 +364,8 @@ export class JenkinsClient {
   /**
    * build_log 实时增量（progressiveText，Jenkins 官方控制台同款）：
    * 只返回从 startByte 字节偏移起的新增文本；调用方把 nextStart 作为下次 start 续传，
-   * moreData=false 即构建结束。配套路由透传（HOST-M1-09 build.log.stream）与
-   * 面板自动跟随（CLIENT-M2-06，1~2s 轮询）。
+   * moreData=false 即构建结束。配套路由透传（build.log.stream）与
+   * 面板自动跟随（1~2s 轮询）。
    */
   async getProgressiveLog(jobName: string, buildNumber?: number, startByte = 0): Promise<JenkinsProgressiveLog> {
     const path = `${this.buildPath(jobName, buildNumber)}/logText/progressiveText`
@@ -452,7 +452,7 @@ export class JenkinsClient {
   }
 
   /**
-   * 产物下载流（/jenkins/api/file 媒体路由用；HOST-M1-09 补充能力）。
+   * 产物下载流（/jenkins/api/file 媒体路由用）。
    * Jenkins artifact URL：/job/<fullName>/<n>/artifact/<relativePath>（relativePath 逐段编码）。
    * 调用方须先用 getBuildArtifacts 白名单校验 relativePath（防路径穿越，路由层负责）。
    */

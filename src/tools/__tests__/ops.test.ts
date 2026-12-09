@@ -1,5 +1,5 @@
 /**
- * 队列/工作空间/结构/连接测试工具单测（HOST-M1-07）
+ * 队列/工作空间/结构/连接测试工具单测
  *
  * 覆盖：queue_list/cancel 透传、workspace_info 解析、workspace_cleanup **dry-run 默认预览**
  * 与二次确认执行（wipe 不泄漏）、folder_list 懒加载单层与 depth 递归、view_list/jobs、
@@ -180,7 +180,7 @@ describe('jenkins_connection_list', () => {
   })
 })
 
-describe('缺口补齐（FIN-M3-02）', () => {
+describe('缺口补齐', () => {
   it('folder_list clamps depth < 1 to single level (懒加载语义)', async () => {
     const { bed, byName } = tools()
     bed.client.getFolderChildren = vi.fn(async (folder?: string) =>

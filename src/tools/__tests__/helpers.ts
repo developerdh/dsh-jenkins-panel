@@ -1,5 +1,5 @@
 /**
- * 工具层测试助手（HOST-M1-06）：假客户端/假 deps/假执行上下文 + 执行入口。
+ * 工具层测试助手：假客户端/假 deps/假执行上下文 + 执行入口。
  */
 import { vi } from 'vitest'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'

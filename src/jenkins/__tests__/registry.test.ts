@@ -1,5 +1,5 @@
 /**
- * 触发记录注册表单测（HOST-M1-08）
+ * 触发记录注册表单测
  *
  * 覆盖：recordTrigger 落盘、maxPerSession 淘汰最旧终态/在途保留、TTL 清理、
  * queued→running→ok 状态流转（queue 解析 + statusUpdatedAt + 落盘）、session 隔离、
@@ -376,6 +376,33 @@ describe('持久化容错与门控', () => {
     registry.setVisible(false)
     await registry.refreshNow() // 强制即时刷新绕过门控
     expect(calls).toBe(2)
+
+    registry.dispose()
+  })
+
+  it('updateOptions + start 按新轮询间隔重挂定时器（高级配置保存即生效）', async () => {
+    vi.useFakeTimers()
+    let calls = 0
+    const client = fakeClient({
+      getBuildStatus: vi.fn(async () => {
+        calls += 1
+        return build({ building: true })
+      }),
+    })
+    const registry = await createTriggerRegistry(
+      makeOptions({ pollIntervalMs: 1000, getClient: async () => client }),
+    )
+    await registry.recordTrigger(recordInput({ buildNumber: 1 }))
+
+    registry.start()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(calls).toBe(1) // 1000ms 间隔：1.5s 内只跳 1 次
+
+    // 在线改小间隔并重挂：新间隔必须立刻生效（不等重建注册表）
+    registry.updateOptions({ pollIntervalMs: 100 })
+    registry.start()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(calls).toBeGreaterThanOrEqual(4) // 100ms 间隔：300ms 内至少再跳 3 次
 
     registry.dispose()
   })

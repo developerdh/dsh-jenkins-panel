@@ -1,8 +1,8 @@
 /**
- * Jenkins 数据模型（移植自 docs/interface-and-data-model.md §2.2–§2.4）
+ * Jenkins 数据模型（移植自 docs/design/interface-and-data-model.md §2.2–§2.4）
  *
- * 唯一依据：docs/interface-and-data-model.md（`jenkins-mcp` 参考仓库不在本项目内）。
- * §2.1 连接类型（ConnectionsConfigItem）归 HOST-M1-03（connection.ts）——客户端不接收
+ * 唯一依据：docs/design/interface-and-data-model.md（`jenkins-mcp` 参考仓库不在本项目内）。
+ * §2.1 连接类型（ConnectionsConfigItem）归 connection.ts——客户端不接收
  * 配置/凭据来源，只接收已解析的 { url, username, token, timeout }。
  * 类型形状与文档逐条对齐；注释标注文档出处。
  */
@@ -60,7 +60,7 @@ export interface JobInfo {
 
 /**
  * Job 属性（原始 property 数组元素）。
- * 注：docs §2.2 仅出现 `JobProperty[]` 而未定义其形状，此处以最小结构落地
+ * 注：接口文档 §2.2 仅出现 `JobProperty[]` 而未定义其形状，此处以最小结构落地
  * （保留 _class 与其余原始字段），不臆造契约。
  */
 export interface JobProperty {
@@ -204,8 +204,8 @@ export interface QueueItem {
   timestamp: number
   params?: string
   /**
-   * 排队项对应构建（构建已派发时存在；queue→buildNumber 解析所需，HOST-M1-08 轮询用）。
-   * 注：docs §2.4 未列此字段（Jenkins queue item 原始字段），待 FIN-M3-03 回流
+   * 排队项对应构建（构建已派发时存在；queue→buildNumber 解析所需， 轮询用）。
+   * 注：接口文档 §2.4 未列此字段（Jenkins queue item 原始字段），待回流
    * interface-and-data-model.md §2.4。
    */
   executable?: { number: number; url?: string }

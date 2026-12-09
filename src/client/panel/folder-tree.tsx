@@ -1,5 +1,5 @@
 /**
- * 多层级文件夹树（CLIENT-M2-04 阶段 3/4/5；docs/architecture.md §3.3、prototype .tree 口径）
+ * 多层级文件夹树（docs/design/architecture.md §3.3）
  *
  * 数据源：`folder.tree?folder=<path>`（**懒加载单层**：展开文件夹时只取该层直接子节点，
  * 缺省 = 根层）；`FolderTreeNode { type:'folder'|'job', fullName, displayName, color, children? }`。
@@ -20,7 +20,7 @@ export interface FolderTreeProps {
   connection: string
   sessionId?: string
   searchQuery: string
-  /** 任务点击上抛（→ CLIENT-M2-05 任务详情） */
+  /** 任务点击上抛（→ 任务详情） */
   onOpenJob: (job: TreeJobNode) => void
   /** 周期刷新令牌（父级面板刷新节奏递增；变化时对已加载层原地重拉，job color 状态自动更新） */
   refreshTick?: number

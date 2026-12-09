@@ -1,20 +1,20 @@
 /**
- * 触发记录注册表（docs/architecture.md §2.5、interface-and-data-model.md §5、PRD §4.3）
+ * 触发记录注册表（docs/design/architecture.md §2.5、interface-and-data-model.md §5）
  *
  * host 侧：对话触发构建的元数据落盘（按 sessionId 隔离）、保留策略清理
  * （每会话上限 + 全局 TTL，在途不淘汰）、面板打开期间轮询在途记录状态
- * （queued→running→ok/fail/aborted，visible 门控）——总览视图（CLIENT-M2-03）数据源。
+ * （queued→running→ok/fail/aborted，visible 门控）——总览视图数据源。
  *
  * 设计要点：
  * - **只存元数据**（connection/jobName/buildNumber/params/status/时间戳），不存日志/产物；
  * - 持久化路径由**接线方注入**（`file`）：`<profile 数据目录>/dsh-jenkins-panel/registry.json`。
  *   实测（dsh 0.1.1-rc.2）：`ctx.baseDir` 不是 Context 标准键（仅 `hmr.baseDir` 服务字段），
  *   profile 数据目录需经 `dsh-home-paths`（`$DSH_HOME`，profile 位于其下）或接线方自有
- *   baseDir 计算——归 HOST-M1-09 接线 + FIN-M3-03 回流 architecture §2.5；
+ * baseDir 计算——归路由接线 + 回流 architecture §2.5；
  * - 原子写：同目录 `.tmp` 写入 + fsync + rename（与官方 `dsh-storage-json` 的 writeAtomic
  *   同语义，避免依赖存储 hub 接线）；写入经**单写链**串行化（轮询写回 vs 手动删除不并发）；
  * - 损坏容错：load 时 JSON 解析失败 → 备份为 `.corrupt-<ts>` 并重建空表；
- * - 轮询经注入的 `getClient(connection?)`（M1-03 clientFor 绑定）取客户端，
+ * - 轮询经注入的 `getClient(connection?)`（clientFor 绑定）取客户端，
  *   `queued` 记录先经 `getQueueItem(queueId)` 解析 `queueId→executable.number`（构建派发后
  *   队列项离开 /queue/api/json，必须按 id 查队列项；listQueue 只能取到未派发项），
  *   再 `getBuildStatus` 判状态（兜底用任务最新构建裁决）；错误按条捕获（日志留痕），
@@ -66,7 +66,7 @@ export interface TriggerRecord {
   pushedAt?: number
 }
 
-/** recordTrigger 入参（由 HOST-M1-06 build_trigger 成功触发后提供） */
+/** recordTrigger 入参（由 build_trigger 成功触发后提供） */
 export interface TriggerInput {
   connection: string
   jobName: string
@@ -82,7 +82,7 @@ export interface TriggerInput {
 /** 无法解析工作区时的固定 sentinel（不参与「当前工作区」过滤，展示为「未知工作区」） */
 export const UNKNOWN_WORKSPACE_ID = 'dsh-jenkins-panel:unknown'
 
-/** 注册表保留策略/轮询配置（来自 Config.registry，HOST-M1-01 已建 Schema） */
+/** 注册表保留策略/轮询配置（来自 Config.registry） */
 export interface TriggerRegistryConfig {
   maxPerSession: number
   ttlDays: number
@@ -92,7 +92,7 @@ export interface TriggerRegistryConfig {
 export interface TriggerRegistryOptions extends TriggerRegistryConfig {
   /** 持久化文件路径（接线方注入：<profile 数据目录>/dsh-jenkins-panel/registry.json） */
   file: string
-  /** 连接客户端工厂：`clientFor(registry, ctx.credentials, name)` 的绑定（M1-03） */
+  /** 连接客户端工厂：`clientFor(registry, ctx.credentials, name)` 的绑定 */
   getClient: (connection?: string) => Promise<JenkinsClient>
   /**
    * 在途 → fail 流转瞬间的回调（失败自动分析入口）。只在**本进程观察到的流转**触发：
@@ -173,7 +173,7 @@ export class TriggerRegistry {
   private pollTimer: ReturnType<typeof setInterval> | undefined
   private sweepTimer: ReturnType<typeof setInterval> | undefined
   private writeChain: Promise<void> = Promise.resolve()
-  private readonly options: TriggerRegistryOptions
+  private options: TriggerRegistryOptions
   private readonly now: () => Date
   private readonly logger: (message: string) => void
 
@@ -251,7 +251,7 @@ export class TriggerRegistry {
     return record
   }
 
-  /** triggered.list：按 工作区/连接/会话（可选）+ 状态 过滤 + 分页；counts 恒为「基础作用域」分布（不受 status 影响） */
+  /** triggered.list：按工作区/连接/会话（可选）+ 状态过滤 + 分页；counts 恒为「基础作用域」分布（不受 status 影响） */
   list(query: TriggerListQuery = {}): TriggerListResult {
     let scoped = this.records
     if (query.workspaceId) scoped = scoped.filter((r) => (r.workspaceId ?? UNKNOWN_WORKSPACE_ID) === query.workspaceId)
@@ -339,6 +339,16 @@ export class TriggerRegistry {
     if (this.sweepTimer) clearInterval(this.sweepTimer)
     this.pollTimer = undefined
     this.sweepTimer = undefined
+  }
+
+  /**
+   * 在线更新配置（高级配置保存后立即生效用）：
+   * - `maxPerSession` / `ttlDays` 对下一次清理立即有效；
+   * - `pollIntervalMs` / `watchAlways` / `onBuildFailed` 需要重挂定时器才生效，
+   *   调用方须在 `updateOptions()` 之后调 `start()`（`start()` 内部先 `stop()`）。
+   */
+  updateOptions(partial: Partial<TriggerRegistryOptions>): void {
+    this.options = { ...this.options, ...partial }
   }
 
   /** 释放（停止定时器；写盘已按次完成，无需额外 flush） */
@@ -473,7 +483,7 @@ export class TriggerRegistry {
   }
 }
 
-/** 构造并加载注册表（接线方：M1-06 build_trigger 写入、M1-09 路由、M2-03 面板消费） */
+/** 构造并加载注册表（接线方： build_trigger 写入、 路由、 面板消费） */
 export async function createTriggerRegistry(options: TriggerRegistryOptions): Promise<TriggerRegistry> {
   const registry = new TriggerRegistry(options)
   await registry.load()

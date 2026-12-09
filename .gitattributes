@@ -1,0 +1,16 @@
+# 换行归一：仓库内一律 LF，Windows 检出也保持 LF（避免 core.autocrlf 造成的整文件抖动）
+* text=auto eol=lf
+
+# 二进制：不做文本转换
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.woff binary
+*.woff2 binary
+*.ttf  binary
+*.tgz  binary
+
+# 锁文件：不参与 diff（内容由 pnpm 生成，冲突时重装而非手合）
+pnpm-lock.yaml -diff

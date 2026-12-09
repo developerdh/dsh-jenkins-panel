@@ -1,5 +1,5 @@
 /**
- * resolver 单测（HOST-M1-04）
+ * resolver 单测
  *
  * 覆盖：评分器档位（fullName/displayName 严格与大小写不敏感等值/路径前缀/包含）、
  * searchJobs（exactMatch/排序/limit/中文 displayName/路径包含）、resolveJob

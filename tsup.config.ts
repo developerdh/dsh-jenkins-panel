@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsup'
 
 /**
- * dsh-jenkins-panel host 半构建（FIN-M3-01 阶段 1 调整）
+ * dsh-jenkins-panel host 半构建
  *
  * 原双入口（tsup 直出 host ESM + client ESM）在真实 dsh web 加载时发现：
  * client 半必须以 `window.__ModuleLoader__.load({ id, factory })` 格式交付
@@ -11,7 +11,7 @@ import { defineConfig } from 'tsup'
  *
  * host：src/index.ts → lib/index.js（Node ESM；cordis/schemastery/axios 保持 external，
  * 运行时从 profile 的 node_modules 解析——axios 已入 dependencies 自包含）。
- * 命名隔离口径（docs/architecture.md §1/§7）：产物为独立双入口，不含 better-sidebar 任何代码。
+ * 命名隔离口径（docs/design/architecture.md §1/§7）：产物为独立双入口，不含 better-sidebar 任何代码。
  */
 const peerExternal = [
   'react',

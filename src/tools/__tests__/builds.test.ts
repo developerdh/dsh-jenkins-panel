@@ -1,5 +1,5 @@
 /**
- * 构建类工具单测（HOST-M1-06）：build_trigger/status/info/log/history/retry/cancel/delete/artifacts。
+ * 构建类工具单测：build_trigger/status/info/log/history/retry/cancel/delete/artifacts。
  * 覆盖：trigger 解析→合并参数→触发→写注册表、wait 流转、多候选停下询问、
  * log tail/limit 强制与超限提示、cancel/delete/retry 基础。
  */
@@ -219,7 +219,7 @@ describe('build_cancel / delete / retry', () => {
   })
 })
 
-describe('缺口补齐（FIN-M3-02）', () => {
+describe('缺口补齐', () => {
   it('build_trigger honors delay (delays trigger call)', async () => {
     vi.useFakeTimers()
     try {

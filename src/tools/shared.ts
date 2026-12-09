@@ -1,12 +1,12 @@
 /**
- * 工具层共享助手（HOST-M1-06；名称解析自 HOST-M1-04 起迁移至 resolver.ts）
+ * 工具层共享助手（名称解析已迁移至 resolver.ts）
  *
  * 定义 `registerJenkinsTools(ctx, deps)` 的 deps 形态、输出渲染、lossless-JSON 断言、
  * 任务名称解析（resolveJobPath → 委托 resolver.resolveJob）与触发记录写入（recordTriggered）。
  *
  * 名称解析口径（architecture §2.3）：严格「多候选停下询问」——精确匹配优先；
  * 模糊唯一命中自动解析；多候选抛错（错误文案带候选清单，Agent 二次确认，绝不自动选第一个）。
- * 逻辑统一在 `src/jenkins/resolver.ts`（HOST-M1-04），本处为兼容壳。
+ * 逻辑统一在 `src/jenkins/resolver.ts`，本处为兼容壳。
  */
 import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 // 0.1.5 起 dsh-tools 不再 re-export JsonValue（影响报告 §4.5），类型源改 dsh-util-values
@@ -19,7 +19,7 @@ import { UNKNOWN_WORKSPACE_ID, type TriggerRecord, type TriggerRegistry } from '
 
 /** 工具层依赖（registerJenkinsTools 第二参；架构 §2.1 形态，接线方在 apply() 组装） */
 export interface JenkinsToolsDeps {
-  /** 连接注册表（M1-03；缺省连接名等元信息） */
+  /** 连接注册表（缺省连接名等元信息） */
   registry: ConnectionRegistry
   /** 连接客户端工厂：`clientFor(registry, ctx.credentials, name)` 的绑定（接线方提供） */
   getClient: (connection?: string) => Promise<JenkinsClient>
@@ -30,7 +30,7 @@ export interface JenkinsToolsDeps {
    * 缺省（未接线）时该工具直接报错提示。
    */
   listConnections?: () => Promise<ConnectionSummary[]>
-  /** 触发记录注册表（M1-08）；build_trigger/retry 成功时写入（缺省不写） */
+  /** 触发记录注册表；build_trigger/retry 成功时写入（缺省不写） */
   triggerRegistry?: TriggerRegistry
   /** 从工具执行上下文解析 sessionId（缺省取 `exec.agent?.id`——dsh Agent.id 即会话 id） */
   sessionIdOf?: (exec: ToolRunContext) => string | undefined

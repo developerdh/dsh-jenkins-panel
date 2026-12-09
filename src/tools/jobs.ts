@@ -1,8 +1,8 @@
 /**
- * Job 类工具（HOST-M1-06）：jenkins_job_list/search/resolve/info/params（5 个）
+ * Job 类工具：jenkins_job_list/search/resolve/info/params（5 个）
  *
- * 契约来源：docs/interface-and-data-model.md §3；返回 lossless-JSON；
- * search/resolve 的候选匹配逻辑自 HOST-M1-04 起统一在 `src/jenkins/resolver.ts`（多候选
+ * 契约来源：docs/design/interface-and-data-model.md §3；返回 lossless-JSON；
+ * search/resolve 的候选匹配逻辑统一在 `src/jenkins/resolver.ts`（多候选
  * 停下询问，绝不自动选择），本处委托复用（见变更记录）。
  */
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'

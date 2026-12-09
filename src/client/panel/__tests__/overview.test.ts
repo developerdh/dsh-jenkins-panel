@@ -1,5 +1,5 @@
 /**
- * 总览视图纯函数单测（CLIENT-M2-03 阶段 6）
+ * 总览视图纯函数单测
  *
  * 覆盖：状态过滤多选（matchesFilter：空选 = 全部）、状态点类映射（statusDotClass）、
  * 触发时间格式化（formatRecordTime）、triggered.list 查询构造（buildListQuery：

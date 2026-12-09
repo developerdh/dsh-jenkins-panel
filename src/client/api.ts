@@ -1,11 +1,11 @@
 /**
- * 渲染层调用 host /jenkins/api/* 的封装（CLIENT-M2-04 实现）
+ * 渲染层调用 host /jenkins/api/* 的封装（实现）
  *
- * 契约（docs/interface-and-data-model.md §5 / src/routes.ts）：
+ * 契约（docs/design/interface-and-data-model.md §5 / src/routes.ts）：
  * - `POST /jenkins/api/<method>`，body `{ sessionId?, connection?, ...params }`；
  * - 统一信封 `{ ok, value, error }`（HTTP 恒 200，error = §7 用户友好文案）；
  * - 本文件提供泛型 callApi + 本任务（任务视图）域函数：conn.list / folder.tree / jobs.search。
- *   后续任务（M2-03/05/06）在此追加 triggered.* / job.info / build.* 等域函数。
+ * 后续任务在此追加 triggered.* / job.info / build.* 等域函数。
  */
 
 /** host 路由统一信封（HTTP 恒 200，面板只读信封） */
@@ -91,7 +91,7 @@ export function searchJobs(connection: string, q: string, opts: ApiCallOptions =
   return callApi<TreeJobNode[]>('jobs.search', { q }, { ...opts, connection })
 }
 
-/* ── CLIENT-M2-06 构建详情域（build.* / workspace.*；契约见 docs §5 + src/routes.ts） ── */
+/* ── 构建详情域（build.* / workspace.*；契约见 接口文档 §5 + src/routes.ts） ── */
 
 /** 构建信息（build.status / build.info；host 返回 Jenkins /api/json 原始 JSON，此处声明渲染所需字段） */
 export interface BuildInfo {
@@ -241,7 +241,7 @@ export function artifactDownloadUrl(connection: string, jobName: string, buildNu
   return `/jenkins/api/file?${params.toString()}`
 }
 
-/* ── CLIENT-M2-05 任务详情域（job.info / job.params / build.history；契约见 docs §5） ── */
+/* ── 任务详情域（job.info / job.params / build.history；契约见 接口文档 §5） ── */
 
 /** 参数定义（§2.3；type 为 _class 判别值短名，如 'StringParameterDefinition'；_class 为原始全名兜底） */
 export interface ParameterDefinition {
@@ -309,7 +309,7 @@ export function fetchBuildHistory(
   return callApi<BuildHistory>('build.history', { jobName, ...query }, { ...opts, connection })
 }
 
-/* ── CLIENT-M2-03 总览域（triggered.list / triggered.delete；契约见 docs §5 + registry.ts） ── */
+/* ── 总览域（triggered.list / triggered.delete；契约见 接口文档 §5 + registry.ts） ── */
 
 /** 触发记录状态（契约：queued→running→ok/fail/aborted） */
 export type TriggerStatus = 'queued' | 'running' | 'ok' | 'fail' | 'aborted'
@@ -385,7 +385,7 @@ export function deleteTriggered(sessionId: string, id?: string, opts: ApiCallOpt
   return callApi<{ deleted: number }>('triggered.delete', { sessionId, id }, opts)
 }
 
-/* ── CLIENT-M2-07 设置卡片域（conn.test + 凭据/设置 API 面，V4 方案 A + V5 路径 1） ── */
+/* ── 设置卡片域（conn.test + 凭据/设置 API 面，V4 方案 A + V5 路径 1） ── */
 
 /** 连接元数据（settings 路由形状；token 不在此） */
 export interface ConnectionMeta {
@@ -399,6 +399,10 @@ export interface ConnectionMeta {
 export interface JenkinsSettings {
   defaultConnection: string
   connections: ConnectionMeta[]
+  /** 高级配置：失败自动分析（缺席 = 采用插件默认值） */
+  analysis?: { enabled: boolean; tailLines: number }
+  /** 高级配置：触发记录注册表（缺席 = 采用插件默认值） */
+  registry?: { maxPerSession: number; ttlDays: number; pollIntervalMs: number }
 }
 
 /** 未保存连接测试参数（conn.test 内联；不带 connection 名时按 url 直连） */

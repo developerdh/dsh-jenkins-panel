@@ -1,9 +1,9 @@
 /**
- * 任务详情视图（CLIENT-M2-05；docs §3.3 JobDetailView、prototype .detail-head/.detail-kv 口径）
+ * 任务详情视图（接口文档 §3.3 JobDetailView）
  *
  * 组装：任务头（displayName/fullName/conn/描述/颜色状态点）+ 参数定义**只读现拉**
  * （Password/Text 类不展示值）+ 构建历史（状态点映射 + 时间/耗时 + 「加载更多」分页）
- * → 构建历史行点击穿透到构建详情（M2-06 BuildDetailView）；返回任务树（JobsView 常驻挂载，
+ * → 构建历史行点击穿透到构建详情（BuildDetailView）；返回任务树（JobsView 常驻挂载，
  * 展开状态保持）。
  *
  * 纯函数（shortType / renderParamValue / historyStatusKey）导出供单测，不依赖 DOM。
@@ -33,7 +33,7 @@ export interface JobDetailViewProps {
   sessionId?: string
   /** 面板是否可见（0.1.5 起由宿主注入；形状与兄弟视图一致，本视图暂未消费） */
   visible: boolean
-  /** 构建历史行点击 → 构建详情（M2-06） */
+  /** 构建历史行点击 → 构建详情 */
   onOpenBuild: (entry: BuildDetailEntry) => void
   onBack: () => void
 }

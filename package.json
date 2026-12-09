@@ -1,7 +1,27 @@
 {
   "name": "dsh-jenkins-panel",
-  "version": "0.2.0-rc.1",
+  "version": "0.2.1-rc.1",
   "description": "DeepSeek Harness (dsh) plugin for Jenkins: AI-invocable jenkins_* tools (build trigger/status/log/history/artifacts, job ops), panel on the dsh official right-sidebar (triggered-build overview, multi-level job tree, build log & artifacts viewer), connection & token settings card, and automatic build-failure analysis pushed back into the triggering session.",
+  "license": "MIT",
+  "author": "developerdh <xiaod_cy@126.com>",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "jenkins",
+    "ci",
+    "cd",
+    "build",
+    "panel"
+  ],
+  "homepage": "https://github.com/developerdh/dsh-jenkins-panel#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/developerdh/dsh-jenkins-panel.git"
+  },
+  "bugs": {
+    "url": "https://github.com/developerdh/dsh-jenkins-panel/issues"
+  },
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -25,8 +45,7 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "prepare": "pnpm build",
-    "export:public": "node scripts/export-public.mjs"
+    "prepare": "pnpm build"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.18.4",

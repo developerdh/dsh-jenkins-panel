@@ -1,5 +1,5 @@
 /**
- * 连接切换器（CLIENT-M2-04 阶段 1/2；docs/architecture.md §3.3、prototype .conn-switch 口径）
+ * 连接切换器（docs/design/architecture.md §3.3）
  *
  * - 数据源 `conn.list`（`ConnectionInfo[]`，不含 URL/凭据）；
  * - 横向滚动：`scrollWidth > clientWidth` 时显示左右溢出箭头（`scrollBy ±150`）+ 容器加

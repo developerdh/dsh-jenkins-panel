@@ -1,8 +1,8 @@
 /**
- * dsh-jenkins-panel e2e（FIN-M3-02 阶段 4；playwright）
+ * dsh-jenkins-panel e2e（playwright）
  *
  * 前置（用户环境）：
- * 1. FIN-M3-01 已完成：`dsh plugin add` 安装 dsh-jenkins-panel 到运行中的 dsh web（3080）；
+ * 1. 已完成：`dsh plugin add` 安装 dsh-jenkins-panel 到运行中的 dsh web（3080）；
  * 2. 本机已装 Chrome / Edge（playwright 用 channel 复用，无需下载浏览器）；
  * 3. 运行：`pnpm exec playwright test --config tests/e2e/playwright.config.ts`。
  *

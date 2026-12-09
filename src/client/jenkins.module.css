@@ -225,7 +225,7 @@ body[data-ds-dark-theme] {
   color: var(--dsh-text);
 }
 
-/* 内容区：CLIENT-M2-03/04/06 视图挂入点（data-dsh-jenkins-panel-content） */
+/* 内容区：各视图挂入点（data-dsh-jenkins-panel-content） */
 .jenkins_body {
   flex: 1;
   min-height: 0;
@@ -281,7 +281,7 @@ body[data-ds-dark-theme] {
   line-height: 1.8;
 }
 
-/* 入口（CLIENT-M2-02，改造）：接入宿主 `sidebar.footer.action`（与 dsh-eap-todo 同位置，
+/* 入口（改造）：接入宿主 `sidebar.footer.action`（与 dsh-eap-todo 同位置，
  * 左侧栏底部入口）。列表槽位加性，多个插件入口竖排共存。 */ 
 .jenkins_entryIcon {
   display: inline-flex;
@@ -325,7 +325,7 @@ body[data-ds-dark-theme] {
   display: block;
 }
 
-/* ===== CLIENT-M2-04 任务视图：连接切换器（prototype .conn-bar/.conn-switch 口径） ===== */
+/* ===== 任务视图：连接切换器 ===== */
 .jenkins_connBar {
   display: flex;
   align-items: center;
@@ -597,7 +597,7 @@ body[data-ds-dark-theme] {
   box-shadow: 0 0 0 2px var(--dsh-accent-soft);
 }
 
-/* ===== 多层级任务树（prototype .tree/.tnode/.tree-children 口径） ===== */
+/* ===== 多层级任务树 ===== */
 .jenkins_tree {
   margin-top: 4px;
 }
@@ -725,7 +725,7 @@ body[data-ds-dark-theme] {
   border-radius: 2px;
 }
 
-/* 状态点（prototype .st 口径；colorToStatus 映射驱动）——
+/* 状态点（colorToStatus 映射驱动）——
  * **任务状态色保持原值**（V9 红线，不随主题调整） */
 .jenkins_st {
   width: 9px;
@@ -742,7 +742,7 @@ body[data-ds-dark-theme] {
 .jenkins_stAborted { background: var(--dsh-st-aborted); }
 .jenkins_stWarn { background: var(--dsh-st-warn); }
 
-/* 任务详情占位（CLIENT-M2-04 阶段 6；M2-05 复用骨架） */
+/* 任务详情占位（复用骨架） */
 /* 返回按钮（用户反馈：原灰色文字不够明显——改成带边框/底色的小按钮） */
 .jenkins_back {
   display: inline-flex;
@@ -868,7 +868,7 @@ body[data-ds-dark-theme] {
   color: var(--dsh-text);
 }
 
-/* ===== CLIENT-M2-06 构建详情：操作/sub-tabs/日志/产物/工作空间 ===== */
+/* ===== 构建详情：操作/sub-tabs/日志/产物/工作空间 ===== */
 
 .jenkins_ops {
   display: flex;
@@ -966,7 +966,7 @@ body[data-ds-dark-theme] {
   color: var(--dsh-accent);
 }
 
-/* 日志（prototype .log/.err/.ln 口径；终端观感） */
+/* 日志（终端观感） */
 .jenkins_toolbar {
   display: flex;
   align-items: center;
@@ -1214,7 +1214,7 @@ body[data-ds-dark-theme] {
   color: var(--dsh-on-fail);
 }
 
-/* CLIENT-M2-05 任务详情：构建历史行右侧元信息（时间/耗时/结果） */
+/* 任务详情：构建历史行右侧元信息（时间/耗时/结果） */
 .jenkins_metaRight {
   font-size: 11px;
   color: var(--dsh-text-3);
@@ -1230,7 +1230,7 @@ body[data-ds-dark-theme] {
   white-space: nowrap;
 }
 
-/* ===== CLIENT-M2-03 总览：tab/chips/记录行/删除 ===== */
+/* ===== 总览：tab/chips/记录行/删除 ===== */
 
 .jenkins_tabs {
   display: flex;
@@ -1343,50 +1343,92 @@ body[data-ds-dark-theme] {
   background: rgba(224, 93, 93, 0.12);
 }
 
-/* ===== CLIENT-M2-07 设置卡片（prototype jenkins-settings 口径） ===== */
+/* ===== 设置卡片 ===== */
 .jenkins_settingsCard {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  width: 100%;
   max-width: 760px;
+  /* 面板/设置页变宽时整体居中，不再贴左 */
+  margin: 0 auto;
 }
 
-/* 顶部区：说明独占第一行，「＋ 新增连接」入口错开到第二行右端（按钮不挤说明文本） */
-.jenkins_settingsHead {
+/* ===== 折叠块（0.3.0：连接管理 / 高级配置） =====
+ * 块头一行：chevron + 名称 + 摘要（+ 未保存徽标），右侧可挂动作按钮；
+ * 主体用 `data-open` 之外的条件渲染控制（收起即不渲染，避免隐藏表单仍占焦点）。 */
+.jenkins_fold {
+  border: 1px solid var(--dsh-border);
+  border-radius: var(--dsh-radius-xl);
+  background: var(--dsh-bg-elev);
+  box-shadow: var(--dsh-shadow-card);
+  overflow: hidden;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.jenkins_fold:hover {
+  border-color: var(--dsh-border-strong);
+  box-shadow: var(--dsh-shadow-card-hover);
+}
+
+.jenkins_foldHead {
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 10px;
-}
-
-/* 入口行：占满整行；按钮**恒在右端**、操作提示与其同排（提示占按钮左侧余宽、随余宽换行）。
-   常规 row 顺序：提示在前 flex:1（min-width:0 允许换行）、按钮在后 flex:none；
-   justify-content: flex-end 保证**无提示时按钮同样贴右**（否则空行时按钮会落到左端，
-   点击测试冒出提示后又跳到右端）。 */
-.jenkins_settingsHead > .jenkins_toolbar {
-  margin-bottom: 0;
-  justify-content: flex-end;
-  flex-wrap: nowrap;
   align-items: center;
   gap: 10px;
+  padding: 10px 14px;
+  background: var(--dsh-bg-base);
 }
 
-.jenkins_settingsHead > .jenkins_toolbar > .jenkins_opMessage {
+.jenkins_foldToggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex: 1;
   min-width: 0;
-  margin-top: 0;
-  text-align: right;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
 }
 
-.jenkins_settingsHead > .jenkins_toolbar > .jenkins_pillBtn {
+.jenkins_foldName {
   flex: none;
+  font-weight: 600;
+  font-size: 13.5px;
 }
 
-.jenkins_settingDesc {
-  font-size: 12px;
-  color: var(--dsh-text-2);
-  max-width: 680px;
-  line-height: 1.7;
+.jenkins_foldMeta {
+  min-width: 0;
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--dsh-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.jenkins_foldBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--dsh-border);
+}
+
+/* 高级配置字段面板（草稿 + 保存） */
+.jenkins_advPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.jenkins_foldOps {
+  margin-top: 2px;
+  /* 折叠块底部动作右对齐（状态提示在按钮左侧，见 JSX 顺序） */
+  justify-content: flex-end;
 }
 
 .jenkins_settingEmpty {
@@ -1433,6 +1475,13 @@ body[data-ds-dark-theme] {
   color: var(--dsh-accent);
   border-color: var(--dsh-accent-border);
   background: var(--dsh-accent-soft);
+}
+
+/* 未保存徽标（高级配置块头）：仅存在未提交草稿时出现 */
+.jenkins_badgePending {
+  color: var(--dsh-text-2);
+  border-color: var(--dsh-border-strong);
+  background: var(--dsh-hover-strong);
 }
 
 .jenkins_testResult {
@@ -1512,14 +1561,22 @@ body[data-ds-dark-theme] {
 
 .jenkins_field {
   display: grid;
-  grid-template-columns: 110px 1fr;
+  grid-template-columns: 104px 1fr;
   align-items: start;
   column-gap: 10px;
   row-gap: 4px;
-  margin-bottom: 16px;
+  margin-bottom: 12px;
+  min-width: 0;
 }
 
-.jenkins_field > label {
+/* 标签列：右对齐单行（带说明图标的标签也不允许把图标挤到下一行）；
+ * 勾选行（.jenkins_checkRow）是控件本身，排除在外。 */
+.jenkins_field > label:not(.jenkins_checkRow) {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  white-space: nowrap;
   font-size: 12.5px;
   color: var(--dsh-text-2);
   text-align: right;
@@ -1591,8 +1648,8 @@ body[data-ds-dark-theme] {
 .jenkins_formOps {
   display: flex;
   gap: 8px;
-  margin-top: 10px;
-  padding-left: 120px;
+  margin-top: 6px;
+  padding-left: 0;
   flex-wrap: wrap;
   align-items: center;
 }
@@ -1601,7 +1658,225 @@ body[data-ds-dark-theme] {
   color: var(--dsh-st-fail);
   font-size: 11.5px;
   margin-top: 6px;
-  padding-left: 118px;
+  padding-left: 0;
+}
+
+/* 两列字段栅格（0.3.0：连接表单与高级配置共用；URL 等宽字段用 .jenkins_fieldWide 独占整行） */
+.jenkins_fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 18px;
+  align-items: start;
+}
+
+.jenkins_fieldWide {
+  grid-column: 1 / -1;
+}
+
+/* 数值输入 + 单位后缀（行/条/天/ms） */
+.jenkins_inputRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.jenkins_inputRow input {
+  flex: 1;
+  min-width: 0;
+}
+
+.jenkins_unit {
+  flex: none;
+  font-size: 11px;
+  color: var(--dsh-text-3);
+}
+
+/* 开关行：开关（22px）比文字行（17.5px）高，整行改为垂直居中，
+ * 并去掉标签的 9px 顶距（那是为对齐 36px 输入框留的），否则开关看着比标签高 */
+.jenkins_fieldSwitch {
+  align-items: center;
+}
+
+.jenkins_fieldSwitch > label:not(.jenkins_checkRow) {
+  padding-top: 0;
+}
+
+/* 开关（失败自动分析）：胶囊轨道 + 圆形滑块；开 = 强调色填充 + 滑块右移，关 = 中性灰 */
+.jenkins_switch {
+  position: relative;
+  display: block;
+  flex: none;
+  box-sizing: border-box;
+  width: 40px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--dsh-border-strong);
+  border-radius: 999px;
+  background: var(--dsh-bg-field);
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.jenkins_switch:hover:not(:disabled) {
+  border-color: var(--dsh-text-3);
+}
+
+.jenkins_switch:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.jenkins_switchOn,
+.jenkins_switchOn:hover:not(:disabled) {
+  border-color: var(--dsh-accent);
+  background: var(--dsh-accent);
+}
+
+.jenkins_switchKnob {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  transition: transform 0.16s ease;
+}
+
+.jenkins_switchOn .jenkins_switchKnob {
+  transform: translateX(18px);
+}
+
+/* ── 字段说明气泡（自绘；不使用浏览器原生 title） ── */
+.jenkins_infoTip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-left: 2px;
+  padding: 0;
+  border: 1px solid var(--dsh-border-strong);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsh-text-3);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: help;
+  vertical-align: middle;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+.jenkins_infoTip:hover {
+  color: var(--dsh-text);
+  border-color: var(--dsh-text-3);
+}
+
+/* 图标字形用 SVG 居中（文字会按基线落底），保证圆环与「i」都精确位于文字中线上 */
+.jenkins_infoTip > svg {
+  display: block;
+}
+
+/* 气泡：portal 到 body + position: fixed（脱离祖先裁剪），坐标由 placeTooltip 计算；
+ * 底色/描边/阴影沿用宿主浮层口径（不透明基底，避免“透明浮层”观感问题）。 */
+.jenkins_tooltip {
+  position: fixed;
+  z-index: 2147482000;
+  box-sizing: border-box;
+  max-width: 260px;
+  padding: 6px 10px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dsh-border-strong));
+  border-radius: var(--dsh-radius-m);
+  background-color: var(--dsw-alias-bg-layer-3, var(--dsh-bg-elev2));
+  box-shadow: var(--dsw-shadow-lv3, var(--dsh-shadow-pop));
+  color: var(--dsw-alias-label-primary, var(--dsh-text));
+  font-size: 11.5px;
+  line-height: 1.5;
+  pointer-events: none;
+}
+
+.jenkins_tooltipArrow {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: inherit;
+  transform: rotate(45deg);
+}
+
+.jenkins_tooltip_top .jenkins_tooltipArrow {
+  bottom: -5px;
+  border-right: 1px solid var(--dsw-alias-border-l2, var(--dsh-border-strong));
+  border-bottom: 1px solid var(--dsw-alias-border-l2, var(--dsh-border-strong));
+}
+
+.jenkins_tooltip_bottom .jenkins_tooltipArrow {
+  top: -5px;
+  border-top: 1px solid var(--dsw-alias-border-l2, var(--dsh-border-strong));
+  border-left: 1px solid var(--dsw-alias-border-l2, var(--dsh-border-strong));
+}
+
+/* ── 面板内设置入口（头部齿轮 + 覆盖层） ── */
+.jenkins_settingsBtn {
+  margin-left: auto;
+  flex: none;
+}
+
+.jenkins_settingsBtn[aria-expanded='true'] {
+  background: var(--dsh-accent-soft);
+  color: var(--dsh-accent);
+}
+
+/* 内容区外层：覆盖层的定位参照（只盖内容区，头部保持可见可点） */
+.jenkins_main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.jenkins_settingsSheet {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  /* 容器查询基准：面板宽度 ≠ 视口宽度，媒体查询在这里不成立 */
+  container-type: inline-size;
+  background: var(--dsh-bg-panel);
+}
+
+.jenkins_settingsSheetHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--dsh-border);
+  background: var(--dsh-bg-base);
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.jenkins_settingsSheetClose {
+  margin-left: auto;
+}
+
+.jenkins_settingsSheetBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px;
+}
+
+/* 窄面板（含覆盖层）自动降为单列，避免横向溢出 */
+@container (max-width: 640px) {
+  .jenkins_settingsSheet .jenkins_fields {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* 通用交互：键盘焦点描边（Codex 观感），不改变鼠标态 */

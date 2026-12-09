@@ -1,9 +1,12 @@
 # 发布流水线：收到 v* tag 时构建产物并挂到 GitHub Release。
 #
-# 触发链：内部升 package.json version → node scripts/export-public.mjs --push
-# （自动为快照打 v<version> tag 并推送）→ 本 workflow 构建 → Release 挂 npm pack 产物。
+# 触发链：写 CHANGELOG → 升 package.json version → 打 tag v<version> → push tag
+# → 本 workflow 校验/构建 → 发 npm → 建 GitHub Release。
+#
+# Release 正文以 **CHANGELOG.md 为唯一真源**（scripts/release-notes.mjs 摘取
+# `## [<version>]` 那一节），tag 只承载版本标识与构建触发，不再承载发布说明。
 # 产物 = npm pack 的 tgz（含 lib/、dsh.plugin.json、cordis.patch.yml），可直接
-# `npm install <tgz>` 安装；后续 npm 正式发布用同一 files 口径。
+# `npm install <tgz>` 安装；npm 正式发布用同一 files 口径。
 #
 # workflow_dispatch 支持在 Actions 页手动跑（仅校验，不发布）。
 name: Release
@@ -22,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # Release 正文要读快照链历史（自上个 tag 以来的提交）与 tag
+          fetch-depth: 0 # 需要完整 tag 历史来定位「上一个 tag」，用于生成更新内容
 
       - uses: pnpm/action-setup@v4 # 版本取自 package.json 的 packageManager 字段
 
@@ -61,6 +64,12 @@ jobs:
             npm publish "${PUBLISH_ARGS[@]}"
           fi
 
+      - name: Build release notes
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          # 版本一致性 + CHANGELOG 章节摘取 + 安装段拼装；缺章节/版本不符直接失败
+          node scripts/release-notes.mjs "${GITHUB_REF_NAME#v}" --out /tmp/release-notes.md
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         env:
@@ -69,33 +78,10 @@ jobs:
           ARGS=()
           case "${GITHUB_REF_NAME}" in *-*) ARGS+=(--prerelease);; esac # 0.1.0-rc.1 → 预发布
 
-          # Release 正文 = 附注 tag 上的版本说明（-n 策划）+ 更新内容（自上个 tag 以来的快照清单）+ 安装方式
-          TAG_MSG=$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}")
-          PREV=$(git describe --tags --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)
-          RANGE="${GITHUB_REF_NAME}"
-          [ -n "$PREV" ] && RANGE="${PREV}..${GITHUB_REF_NAME}"
-          CHANGES=$(git log --format='- %s' $RANGE)
-          VER="${GITHUB_REF_NAME#v}"
-          BODY="${TAG_MSG}"
-          [ -n "$CHANGES" ] && BODY="${BODY}
-
-          ## 更新内容
-
-          ${CHANGES}"
-          BODY="${BODY}
-
-          ## 安装
-
-          前置：dsh 0.1.5+（web profile）。
-
-          \`\`\`sh
-          dsh plugin --profile <name> add dsh-jenkins-panel@${VER}
-          \`\`\`"
-
-          # 幂等：tag 重打/重触发时已存在 Release 则仅覆盖资产，不报错
+          # 幂等：tag 重打/重触发时已存在 Release 则覆盖资产与正文，不报错
           if gh release view "${GITHUB_REF_NAME}" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" -R "$GITHUB_REPOSITORY" dsh-jenkins-panel-*.tgz --clobber
-            gh release edit "${GITHUB_REF_NAME}" -R "$GITHUB_REPOSITORY" --notes "$BODY"
+            gh release edit "${GITHUB_REF_NAME}" -R "$GITHUB_REPOSITORY" --notes-file /tmp/release-notes.md
           else
-            gh release create "${GITHUB_REF_NAME}" -R "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME}" --notes "$BODY" "${ARGS[@]}" dsh-jenkins-panel-*.tgz
+            gh release create "${GITHUB_REF_NAME}" -R "$GITHUB_REPOSITORY" --title "${GITHUB_REF_NAME}" --notes-file /tmp/release-notes.md "${ARGS[@]}" dsh-jenkins-panel-*.tgz
           fi

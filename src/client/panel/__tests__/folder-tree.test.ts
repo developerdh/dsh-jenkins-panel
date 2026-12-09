@@ -1,5 +1,5 @@
 /**
- * folder-tree 纯函数单测（CLIENT-M2-04 阶段 7）
+ * folder-tree 纯函数单测
  *
  * 覆盖：colorToStatus 映射（_anime=构建中）、highlightParts 命中分段、
  * ancestorFolders 祖先链、isAncestorOf 命中分支判定。
