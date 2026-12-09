@@ -25,6 +25,22 @@ pnpm install
 
 e2e（真实浏览器，需要本机已安装插件并跑着 dsh web）见 [`tests/e2e/README.md`](tests/e2e/README.md)，不纳入 CI。
 
+## 依赖维护
+
+不启用 Dependabot 的版本升级 PR：单人维护下批次噪声与跨大版本兼容成本高于收益，
+安全类问题由仓库的 Dependabot 告警提示。
+
+常规升级每月人工评估一次：
+
+```sh
+pnpm outdated
+pnpm audit
+```
+
+升级后跑 `pnpm typecheck && pnpm lint && pnpm test`。两类容易踩的兼容问题：
+`typescript` 需等 `typescript-eslint` 支持对应大版本；`@types/node` 的主版本应与
+`package.json` 的 `engines` 及 CI 的 Node 版本对齐。
+
 ## 工程结构
 
 ```
