@@ -48,7 +48,7 @@
     "prepare": "pnpm build"
   },
   "dependencies": {
-    "@deepseek-ai/schemastery": "^3.18.4",
+    "@deepseek-ai/schemastery": "^3.19.0",
     "axios": "^1.20.0"
   },
   "peerDependencies": {
@@ -102,7 +102,7 @@
   "pnpm": {
     "overrides": {
       "@deepseek-ai/cordis": "4.0.4",
-      "@deepseek-ai/schemastery": "3.18.4"
+      "@deepseek-ai/schemastery": "3.19.0"
     }
   }
 }
