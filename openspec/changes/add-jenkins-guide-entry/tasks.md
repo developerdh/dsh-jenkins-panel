@@ -12,6 +12,7 @@
 
 - [x] 3.1 抽出导出的 `GUIDE_ENTRY` 常量（`id: 'panel'`、`order: 40`、标题「Jenkins 面板」、一行描述、`commandId: 'jenkins.panel'`），在 `src/client/panel/mount.tsx` 的页签类型注册中作为 `guide: [GUIDE_ENTRY]` 传入；验证：新增单测断言 order 为 40、标题与描述文案、commandId，且注册调用包含该数组
 - [x] 3.2 确认卡片打开路径仍走既有 kind/title（不带 `patterns`、不改 `TAB_KIND`），卡片点击后打开现有页签；验证：现有 `src/client/__tests__/entry-contract.test.ts` 与 `panel/__tests__/mount.test.ts` 通过
+- [x] 3.3 卡片图标复用面板头部/左栏入口的同一份 Jenkins 资产（`JenkinsGuideIcon` 渲染 `JENKINS_ICON_DATA_URL`，只消费 `size`/`className`）；验证：单测断言 `GUIDE_ENTRY.icon` 即该组件、`src` 与资产一致、默认 22 / 传入 26
 
 ## 4. 快捷键
 
