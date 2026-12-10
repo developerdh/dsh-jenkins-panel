@@ -2,8 +2,9 @@
  * 面板挂载（0.1.5 官方右侧栏；替代原 body 级自绘容器）
  *
  * 官方两段式注册（0.1.5 实测，与官方 guide 页签同路径）：
- * 1. 页签类型 → `ctx.sidebarRightTabs.register({ id, kind, priority, title })`
- *    （id 是「实现身份」，也是第二段 body 注册用的 key；kind 是 `openTab` 用的判别符）
+ * 1. 页签类型 → `ctx.sidebarRightTabs.register({ id, kind, priority, title, guide })`
+ *    （id 是「实现身份」，也是第二段 body 注册用的 key；kind 是 `openTab` 用的判别符；
+ *    `guide` 是开始页入口卡片的纯数据，见 GUIDE_ENTRY）
  * 2. 页签正文 → keyed 槽位 `sidebar.right.pane.tab` 注册，key = 上一步的 id
  *
  * 打开：`ctx.sidebarRight.openTab(kind)`（列会在同一步展开——内容看不见就等于没打开）。
@@ -19,6 +20,7 @@
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 
+import { JENKINS_PANEL_COMMAND } from '../shortcut.js'
 import type { SidebarRightTabInfoFace } from '../types/dsh-0.2.0.js'
 import { PanelBody } from './panel-host.js'
 
@@ -26,6 +28,22 @@ import { PanelBody } from './panel-host.js'
 const TAB_ID = 'dsh-jenkins-panel'
 /** 页签 kind（openTab 判别符） */
 export const TAB_KIND = 'dsh-jenkins-panel'
+
+/**
+ * 开始页（guide）入口条目。
+ *
+ * 官方三张卡占 order 10/20/30（工作区文件/新建终端/浏览器），取 40 得到「浏览器之下」的
+ * 固定位置；`commandId` 指向 shortcut.ts 的命令，开始页据此从快捷键目录取生效键帽。
+ * 卡片是「门」：点击以 `replaceTab` 打开本页签，开始页随之让位。
+ */
+export const GUIDE_ENTRY = {
+  id: 'panel',
+  order: 40,
+  title: () => 'Jenkins 面板',
+  description: () => '浏览任务与构建、查看日志',
+  commandId: JENKINS_PANEL_COMMAND,
+} as const
+
 
 /**
  * 官方右侧栏服务读取（未提供 → undefined）。
@@ -105,6 +123,7 @@ export function registerPanel(ctx: ClientContext): () => void {
     kind: TAB_KIND,
     priority: 'extension',
     title: () => 'Jenkins面板',
+    guide: [GUIDE_ENTRY],
   })
 
   /**
