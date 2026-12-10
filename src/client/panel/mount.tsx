@@ -20,6 +20,7 @@
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 
+import { JenkinsGuideIcon } from '../guide-icon.js'
 import { JENKINS_PANEL_COMMAND } from '../shortcut.js'
 import type { SidebarRightTabInfoFace } from '../types/dsh-0.2.0.js'
 import { PanelBody } from './panel-host.js'
@@ -34,6 +35,7 @@ export const TAB_KIND = 'dsh-jenkins-panel'
  *
  * 官方三张卡占 order 10/20/30（工作区文件/新建终端/浏览器），取 40 得到「浏览器之下」的
  * 固定位置；`commandId` 指向 shortcut.ts 的命令，开始页据此从快捷键目录取生效键帽。
+ * `icon` 复用面板头部/左栏入口的同一份 Jenkins 图标资产（不是另画一套）。
  * 卡片是「门」：点击以 `replaceTab` 打开本页签，开始页随之让位。
  */
 export const GUIDE_ENTRY = {
@@ -42,6 +44,7 @@ export const GUIDE_ENTRY = {
   title: () => 'Jenkins 面板',
   description: () => '浏览任务与构建、查看日志',
   commandId: JENKINS_PANEL_COMMAND,
+  icon: JenkinsGuideIcon,
 } as const
 
 

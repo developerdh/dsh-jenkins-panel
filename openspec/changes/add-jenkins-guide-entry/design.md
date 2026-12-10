@@ -31,6 +31,8 @@
 
 类型注册的 `guide` 数组是官方给「门卡」准备的纯数据席位，默认渲染已含图标位、标题、描述与键帽。自定义卡片（`sidebar.right.tab.guide.entry`）只在需要卡片内动态内容时才值得多写一个注册与一套卡片样式；本需求不需要。
 
+图标复用面板头部与左栏入口的同一份 Jenkins 资产（`JENKINS_ICON_DATA_URL`），由 `JenkinsGuideIcon` 按开始页传入的 `size` 渲染；不引入官方 primitives 包，只消费 `size`/`className` 两个字段，避免为一张卡片多一份依赖。
+
 备选：`sidebar.right.tab.guide.entry` 自绘卡片（可显示失败数）——留作后续增量，不阻塞本次。
 
 ### `order = 40`，紧跟官方三张

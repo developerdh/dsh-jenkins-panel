@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 
+import { JenkinsGuideIcon, guideIconProps } from '../../guide-icon.js'
+import { JENKINS_ICON_DATA_URL } from '../../jenkins-icon.js'
 import { JENKINS_PANEL_COMMAND } from '../../shortcut.js'
 import { GUIDE_ENTRY, TAB_KIND, registerPanel } from '../mount.js'
 
@@ -49,6 +51,18 @@ describe('GUIDE_ENTRY（开始页入口条目）', () => {
     expect(GUIDE_ENTRY.title()).toBe('Jenkins 面板')
     expect(GUIDE_ENTRY.description()).toContain('任务')
     expect(GUIDE_ENTRY.commandId).toBe(JENKINS_PANEL_COMMAND)
+  })
+
+  it('图标与面板左上角、左栏入口是同一份 Jenkins 资产', () => {
+    expect(GUIDE_ENTRY.icon).toBe(JenkinsGuideIcon)
+    const props = guideIconProps(26)
+    expect(props.src).toBe(JENKINS_ICON_DATA_URL)
+    expect(props.width).toBe(26)
+    expect(props.height).toBe(26)
+  })
+
+  it('图标默认按单行卡片尺寸渲染', () => {
+    expect(guideIconProps().width).toBe(22)
   })
 })
 

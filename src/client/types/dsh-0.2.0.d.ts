@@ -37,6 +37,15 @@ interface SlotsFace {
 }
 
 /**
+ * 开始页图标组件（官方 `IconProps` 子集）：开始页按卡片密度传入 size（单行 22 / 双行 26）
+ * 与可选 className；未注册图标的条目由开始页画立方体占位。
+ */
+type SidebarRightGuideIconFace = (props: {
+  readonly size?: number
+  readonly className?: string
+}) => unknown
+
+/**
  * 开始页入口条目（`SidebarRightTabDefinition.guide` 的必要子集）。
  *
  * 开始页把各类型 `guide` 条目按 `order` 升序渲染成通用卡片；`commandId` 用来
@@ -48,6 +57,8 @@ interface SidebarRightGuideEntryFace {
   readonly title: () => string
   readonly description?: () => string
   readonly commandId?: string
+  /** 卡片图标；缺席时用开始页的立方体占位 */
+  readonly icon?: SidebarRightGuideIconFace
 }
 
 /** 右侧栏页签类型注册面（stage 1） */
