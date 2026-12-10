@@ -3,6 +3,13 @@
 本文件记录本项目的所有重要变更，格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 新增
+
+- 右侧栏「开始」页新增 Jenkins 面板入口，位于「浏览器」之下；点开即打开面板，描述与标题与官方入口同款。
+- 入口支持快捷键：桌面应用 `Ctrl+J`（macOS `Cmd+J`）、Web Windows `Ctrl+Alt+J`；键帽显示在开始页卡片上，可在「设置 → 快捷键」改键。
+
 ## [0.2.1-rc.1] - 2026-12-09
 
 ### 新增

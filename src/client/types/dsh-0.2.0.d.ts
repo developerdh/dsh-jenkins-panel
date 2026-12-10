@@ -36,6 +36,20 @@ interface SlotsFace {
   inject: SlotCore['inject']
 }
 
+/**
+ * 开始页入口条目（`SidebarRightTabDefinition.guide` 的必要子集）。
+ *
+ * 开始页把各类型 `guide` 条目按 `order` 升序渲染成通用卡片；`commandId` 用来
+ * 从快捷键目录取生效键帽（GuideBody: `shortcuts.find(s => s.id === commandId)`）。
+ */
+interface SidebarRightGuideEntryFace {
+  readonly id: string
+  readonly order: number
+  readonly title: () => string
+  readonly description?: () => string
+  readonly commandId?: string
+}
+
 /** 右侧栏页签类型注册面（stage 1） */
 interface SidebarRightTabsFace {
   register: (definition: {
@@ -44,6 +58,8 @@ interface SidebarRightTabsFace {
     readonly priority?: 'extension' | 'builtin' | 'fallback'
     readonly title: (address: string) => string
     readonly patterns?: readonly string[]
+    /** 开始页入口条目；不声明则不会出现在开始页。 */
+    readonly guide?: readonly SidebarRightGuideEntryFace[]
   }) => () => void
   get: (kind: string) => { readonly id: string; readonly kind: string } | undefined
 }
@@ -67,6 +83,16 @@ interface SidebarRightFace {
    * 也是本插件 `useSessionId` 的快照源。
    */
   readonly mounted: ObservableSnapshotLike<string | undefined>
+  /**
+   * 取输入焦点所在的停靠格（快捷键入口用）：焦点在右侧栏内用该格，否则用屏幕会话的
+   * 活动停靠格；没有可见会话返回 undefined。官方「捕获目标」语义，不缓存旧标记。
+   */
+  commandTarget: (element?: Element | null) => unknown
+  /**
+   * 以 `commandTarget` 的结果打开页签：焦点在开始页时替换开始页（与开始页卡片点击
+   * 同一路径），在其它分栏时进入该格，浮窗按官方揭示/替换规则处理。
+   */
+  openTabFromTarget: (kind: string, target: unknown) => void
 }
 
 /** 会话列表面（`ctx.sessions.list`，0.2.0 SessionListState 的必要子集：无 `current`） */
@@ -145,6 +171,51 @@ export interface PluginConfigViewProps {
   readonly form?: ConfigPageFormLike | undefined
 }
 
+/** 快捷键 profile（`ShortcutProfile`：运行时 × 平台，决定取哪条默认键位） */
+export type ShortcutProfileLike = `${'desktop' | 'web'}:${'macos' | 'windows' | 'linux'}`
+
+/** 默认键位（`ShortcutBinding` 最小镜像；`primary` 在 macOS 展开为 Meta，其余为 Control） */
+export interface ShortcutBindingLike {
+  readonly code: string
+  readonly modifiers: readonly ShortcutModifierLike[]
+}
+
+/** 逻辑修饰键（`ShortcutModifier`） */
+export type ShortcutModifierLike = 'primary' | 'control' | 'alt' | 'shift' | 'meta'
+
+/** 输入区域（`ShortcutRegion`）：焦点在页面、输入框还是终端 */
+export type ShortcutRegionLike = 'page' | 'editable' | 'terminal'
+
+/** 解析上下文（`ShortcutContext` 最小镜像） */
+export interface ShortcutContextLike {
+  readonly source?: 'keyboard' | 'menu' | 'iframe' | 'webview'
+  readonly region: ShortcutRegionLike
+  readonly modal: string | null
+  readonly target: Element | null
+}
+
+/** 命令解析结果（`ShortcutResolution`） */
+export type ShortcutResolutionLike =
+  | { readonly status: 'handled'; run: () => void }
+  | { readonly status: 'blocked'; readonly reason: string }
+  | { readonly status: 'pass' }
+
+/** 快捷键命令（`ctx.shortcuts.register` 入参的最小镜像） */
+export interface ShortcutCommandLike {
+  readonly id: string
+  readonly label: () => string
+  readonly aliases: readonly string[]
+  readonly defaults: Readonly<Partial<Record<ShortcutProfileLike, ShortcutBindingLike>>>
+  readonly regions: readonly ShortcutRegionLike[]
+  readonly modals: readonly string[]
+  resolve: (context: ShortcutContextLike) => ShortcutResolutionLike
+}
+
+/** 快捷键服务面（`ctx.shortcuts`，只消费 register） */
+interface ShortcutsFace {
+  register: (command: ShortcutCommandLike) => () => void
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     /** 渲染器拥有的 UI 组合注册表（`@deepseek-ai/dsh-client-ui-renderer`）。 */
@@ -157,6 +228,8 @@ declare module '@deepseek-ai/cordis' {
     sessions: SessionsFace
     /** 目标中立的 Conversation 注册表（`@deepseek-ai/dsh-client-ui-conversation`）。 */
     uiConversation: UiConversationFace
+    /** 快捷键注册表（`@deepseek-ai/dsh-client-shortcuts`）；缺席时入口不提供快捷键。 */
+    shortcuts: ShortcutsFace
   }
 }
 

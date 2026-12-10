@@ -1,11 +1,13 @@
 /**
  * dsh-jenkins-panel client 入口
  *
- * apply() 注册四个生命周期 effect（按插件生命周期可逆、卸载逆序清理）：
+ * apply() 注册生命周期 effect（按插件生命周期可逆、卸载逆序清理）：
  *   - registerPanel       0.1.5 挂载改造：注册官方右侧栏页签类型
  *                         （`ctx.sidebarRightTabs.register`）+ 正文
  *                         （keyed 槽位 `sidebar.right.pane.tab`）。
  *                         替代 0.1.1 的 body 级自绘容器（mountPanel）。
+ *   - registerPanelShortcut 开始页入口的快捷键（`jenkins.panel`）：嵌套
+ *                         `ctx.inject(['shortcuts'])`，服务缺席时只跳过本项。
  *   - registerEntryIcon   入口接入宿主官方 **`sidebar.footer.action`** 槽位
  *                         （与 dsh-eap-todo 同位置，左侧栏底部入口；list 槽位加性，
  *                         任何会话都可见，名称「Jenkins面板」）；点击开合官方右侧栏。
@@ -20,7 +22,8 @@
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 
-import { registerPanel } from './panel/mount.js'
+import { TAB_KIND, registerPanel } from './panel/mount.js'
+import { registerPanelShortcut } from './shortcut.js'
 import { registerEntryIcon } from './entry-icon.js'
 import { registerSettingsCard } from './settings-card.js'
 import { registerPluginPageConfig } from './plugin-page-config.js'
@@ -43,6 +46,12 @@ export const inject = ['slots', 'sessions', 'uiConversation', 'sidebarRight', 's
 export function apply(ctx: ClientContext): void {
   // 0.1.5 挂载改造：注册官方右侧栏页签类型 + 正文（替代 body 级自绘容器）
   ctx.effect(() => registerPanel(ctx), 'dsh-jenkins-panel: panel register')
+
+  // 开始页入口的快捷键（可选服务：嵌套 inject 让快捷键缺席时只跳过本项，不拖累页签注册）
+  ctx.inject(['shortcuts'], (scope) => {
+    scope.effect(() => registerPanelShortcut(scope, TAB_KIND), 'dsh-jenkins-panel: panel shortcut')
+  })
+
 
   // 入口接入 sidebar.footer.action 槽位（与 dsh-eap-todo 同位置）
   ctx.effect(() => registerEntryIcon(ctx), 'dsh-jenkins-panel: entry icon')

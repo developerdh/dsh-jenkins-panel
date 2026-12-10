@@ -176,13 +176,15 @@ dsh-jenkins-panel/
 
 | effect | 宿主槽位/服务 | 作用 |
 |---|---|---|
-| `registerPanel` | `sidebarRightTabs.register` + `sidebar.right.pane.tab`（keyed，key=插件 id） | 右侧栏页签类型与正文 |
+| `registerPanel` | `sidebarRightTabs.register` + `sidebar.right.pane.tab`（keyed，key=插件 id） | 右侧栏页签类型与正文；类型注册带开始页入口条目 `guide`（order 40） |
+| `registerPanelShortcut` | `ctx.shortcuts.register`（命令 `jenkins.panel`） | 开始页入口的快捷键；键帽由开始页从快捷键目录解析 |
 | `registerEntryIcon` | `sidebar.footer.action`（list，加性） | 左侧栏底部入口，点击开合右侧栏 |
 | `registerSettingsCard` | `settings.section` | 设置页「Jenkins」分区 |
 | `registerPluginPageConfig` | `plugins.bundle.config` / `plugins.row.config`（keyed） | 插件页直接查看/配置 |
 
 client 侧服务守卫：`slots`、`sessions`、`uiConversation`、`sidebarRight`、`sidebarRightTabs`、
-`remote`、`remote.credentials`。
+`remote`、`remote.credentials`。`shortcuts` 用嵌套 `ctx.inject` 可选接入：宿主未提供时只跳过
+快捷键，开始页入口保留。
 
 ### 3.2 面板挂载与生命周期
 
@@ -194,6 +196,9 @@ client 侧服务守卫：`slots`、`sessions`、`uiConversation`、`sidebarRight
   （总览刷新、日志跟随）。
 - 会话：`ctx.sidebarRight.mounted` 是「屏幕上会话」的官方出口，面板经单一 hook 跟随；
   会话切换后总览按会话重取。
+- 开始页入口：页签类型注册里的 `guide` 纯数据（order 40，紧跟官方三张卡），点击按
+  `replaceTab` 打开本页签；快捷键命令 `jenkins.panel` 默认桌面 `primary+J`、Web Windows
+  `primary+alt+J`，Web macOS/Linux 留空由用户在快捷键设置中绑定。
 - 宿主未提供对应服务时降级为 no-op，不抛错。
 
 ### 3.3 视图结构
