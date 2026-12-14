@@ -18,7 +18,7 @@
 
 ## 安装
 
-前置：dsh 0.2.0-rc.2+（web profile）。本插件 peer 依赖 `@deepseek-ai/dsh-* ^0.2.0-rc.2`，**不兼容 0.1.x**。
+前置：dsh 0.2.0-rc.2 或 0.3.0-rc.1（web profile）。本插件 peer 依赖 `@deepseek-ai/dsh-* ^0.2.0-rc.2 || ^0.3.0-rc.1`，**不兼容 0.1.x**。
 
 ```sh
 # npm 发布版（推荐，构建产物随包分发）
@@ -26,7 +26,7 @@ dsh plugin --profile <name> add dsh-jenkins-panel@<version>
 ```
 
 `<version>` 取 [npm](https://www.npmjs.com/package/dsh-jenkins-panel) 或
-[Releases](https://github.com/developerdh/dsh-jenkins-panel/releases) 上的版本号（例如 `0.2.1-rc.1`）；
+[Releases](https://github.com/developerdh/dsh-jenkins-panel/releases) 上的版本号（例如 `0.2.2-rc.1`）；
 预发布版本用 `-rc.N` 后缀，发布在 npm 的 `prerelease` dist-tag 上。
 
 也可以直接从 GitHub 安装（仓库内 `prepare` 脚本会在安装时自动构建）：
@@ -87,6 +87,7 @@ Issue 与 PR 都欢迎：缺陷请用 [Bug 模板](https://github.com/developerd
 
 | 插件版本 | dsh 版本 | 说明 |
 |---|---|---|
+| 0.2.2（rc） | `^0.2.0-rc.2 || ^0.3.0-rc.1` | 同时支持 dsh 0.2.0 与 0.3.0；插件管理页显示 Jenkins 图标 |
 | 0.2.1（rc） | `^0.2.0-rc.2` | 配置页两折叠块、面板内设置入口 |
 | 0.2.0（rc） | `^0.2.0-rc.2` | 适配 dsh 0.2.0，插件管理页配置入口 |
 | 0.1.x（rc） | `^0.1.5-rc.1` | 首个公开版本，**已不再支持** |
