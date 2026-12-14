@@ -4,8 +4,8 @@
  *
  * 用法：
  *   node scripts/release-notes.mjs <version> [--out <file>]
- *   node scripts/release-notes.mjs 0.2.1-rc.1
- *   node scripts/release-notes.mjs 0.2.1-rc.1 --out /tmp/release-notes.md
+ *   node scripts/release-notes.mjs 0.2.2-rc.1
+ *   node scripts/release-notes.mjs 0.2.2-rc.1 --out /tmp/release-notes.md
  *
  * 做三件事：
  *   1. 校验 package.json 的 version 与传入版本（= tag 去掉前缀 v）一致；
@@ -95,7 +95,7 @@ parts.push(
   [
     '## 安装',
     '',
-    '前置：dsh 0.2.0-rc.2+（web profile）。',
+    '前置：dsh 0.2.0-rc.2 或 0.3.0-rc.1（web profile）。',
     '',
     '```sh',
     `dsh plugin --profile <name> add dsh-jenkins-panel@${version}`,

@@ -14,8 +14,10 @@
  * 偏差登记：对拍发现的文档/实现偏差集中登记于「§9 偏差登记」describe，
  * 以显式期望固化当前行为（不破坏套件），供回流决策。
  */
+import { readFileSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { satisfies } from 'semver'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
@@ -549,5 +551,60 @@ describe('偏差登记（对拍发现；不改权威文档，交回流决策）'
     // 类型存在即可（types.ts 已注释出处）；此处仅固化「契约测试不将其视为文档偏差」
     const item: { id: number; executable?: { number: number } } = { id: 1, executable: { number: 7 } }
     expect(item.executable?.number).toBe(7)
+  })
+})
+
+/* ────────────────────────────────────────────────────────────────────
+ * DSH 版本兼容声明（openspec: dsh-compatibility）
+ * ─────────────────────────────────────────────────────────────────── */
+
+describe('DSH 版本兼容声明', () => {
+  const PEERS = [
+    '@deepseek-ai/dsh-client-ui-slots',
+    '@deepseek-ai/dsh-credentials',
+    '@deepseek-ai/dsh-host-webserver',
+    '@deepseek-ai/dsh-llm',
+    '@deepseek-ai/dsh-session',
+    '@deepseek-ai/dsh-tools',
+    '@deepseek-ai/dsh-util-values',
+  ] as const
+  const DUAL_RANGE = '^0.2.0-rc.2 || ^0.3.0-rc.1'
+
+  it('七个 DSH peer 均声明双版本范围，且无 engines.dsh 收窄', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      peerDependencies: Record<string, string>
+      engines?: Record<string, unknown>
+    }
+    for (const name of PEERS) expect(pkg.peerDependencies[name]).toBe(DUAL_RANGE)
+    expect(pkg.engines && 'dsh' in pkg.engines).toBe(false)
+  })
+
+  it.each([...PEERS])('%s 的范围覆盖 0.2/0.3 目标版本且不误纳 0.3 alpha、0.4 rc', (name) => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      peerDependencies: Record<string, string>
+    }
+    const range = pkg.peerDependencies[name]
+    for (const version of ['0.2.0-rc.2', '0.2.1-rc.1', '0.3.0-rc.1']) {
+      expect(satisfies(version, range, { includePrerelease: true })).toBe(true)
+    }
+    for (const version of ['0.3.0-alpha.1', '0.4.0-rc.1']) {
+      expect(satisfies(version, range, { includePrerelease: true })).toBe(false)
+    }
+  })
+
+  it('插件清单声明受支持的 Jenkins 图标，且资源随包发布', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      icon?: string
+      exports?: Record<string, string>
+      files?: string[]
+    }
+    expect(pkg.icon).toBe('./assets/jenkins.png')
+    expect(pkg.exports?.['./icon']).toBe('./assets/jenkins.png')
+    expect(pkg.files).toContain('assets')
+    const icon = readFileSync(new URL('../assets/jenkins.png', import.meta.url))
+    expect(icon.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a')
+    expect(icon.readUInt32BE(16)).toBeGreaterThan(0)
+    expect(icon.readUInt32BE(20)).toBeGreaterThan(0)
+    expect(icon.length).toBeLessThanOrEqual(256 * 1024)
   })
 })

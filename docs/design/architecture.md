@@ -256,6 +256,7 @@ Config（配置，非敏感）                    credentials（凭据，host on
 - 构建：`tsup` 产出 `lib/index.js`（host），`scripts/build-client.mjs` 产出 `lib/client.js`（client）。
 - `dsh.plugin.json` 声明 host/client 入口；`dsh.client` 声明平台 `web`、需要注入的官方客户端包、
   以及 `external`（react 等由宿主提供）。
+- `package.json` 的 `icon` 与 `./icon` 导出指向随包发布的 Jenkins 图标；插件管理页在加载插件前读取该资源。
 - 安装：`dsh plugin add dsh-jenkins-panel@<version>`（本地开发用 junction 挂到 profile 的
   `node_modules`）。
 - 依赖面：`axios`（HTTP）、`@deepseek-ai/schemastery`（Config）；cordis 与 dsh 各包走 peerDependencies。
