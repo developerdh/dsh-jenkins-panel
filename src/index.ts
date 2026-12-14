@@ -30,6 +30,7 @@ import {
 
 import { clientFor, createConnectionRegistry, listConnections, type JenkinsConnectionMeta } from './jenkins/connection.js'
 import { createFailureAnalysis, type AnalysisAgentLike } from './jenkins/failure-analysis.js'
+import { createJobCache } from './jenkins/job-cache.js'
 import { migrateLegacyDataDir } from './jenkins/legacy-migration.js'
 import { createTriggerRegistry, registryFile, type TriggerRecord } from './jenkins/registry.js'
 import { resolveWorkspaceIdOfSession, type WorkspaceRegistryLike } from './jenkins/workspace-resolve.js'
@@ -170,6 +171,8 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
   const registry = createConnectionRegistry(currentSettings)
   // ③ 客户端工厂绑定（签名：clientFor(registry, credentials, name?)；无 token 抛 NoCredentialError）
   const getClient = (name?: string) => clientFor(registry, ctx.credentials, name)
+  // ③-a 任务解析缓存（进程内；工具与路由共用，TTL 300 秒由 createJobCache 默认值承担）
+  const jobCache = createJobCache()
   // ④ 工作区解析接线（V7 决策：工具/路由共用同一解析。P0-a 起不再依赖内存会话，见 jenkins/workspace-resolve.ts）
   const getSessionCwd = async (sessionId: string): Promise<string | undefined> => {
     try {
@@ -266,6 +269,7 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
   registerJenkinsTools(ctx, {
     registry,
     getClient,
+    jobCache,
     triggerRegistry,
     workspaceOf,
     listConnections: () => listConnections(registry, ctx.credentials),
@@ -274,6 +278,7 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
   registerJenkinsRoutes(ctx, {
     registry,
     getClient,
+    jobCache,
     triggerRegistry,
     listConnections: () => listConnections(registry, ctx.credentials),
     getSessionCwd,

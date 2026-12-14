@@ -13,6 +13,7 @@ import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
 import type { JenkinsClient } from '../jenkins/client.js'
+import type { JobCache } from '../jenkins/job-cache.js'
 import { resolveJob } from '../jenkins/resolver.js'
 import type { ConnectionRegistry, ConnectionSummary } from '../jenkins/connection.js'
 import { UNKNOWN_WORKSPACE_ID, type TriggerRecord, type TriggerRegistry } from '../jenkins/registry.js'
@@ -30,6 +31,8 @@ export interface JenkinsToolsDeps {
    * 缺省（未接线）时该工具直接报错提示。
    */
   listConnections?: () => Promise<ConnectionSummary[]>
+  /** 任务解析缓存（接线方提供；缺省为不缓存，保持旧调用行为） */
+  jobCache?: JobCache
   /** 触发记录注册表；build_trigger/retry 成功时写入（缺省不写） */
   triggerRegistry?: TriggerRegistry
   /** 从工具执行上下文解析 sessionId（缺省取 `exec.agent?.id`——dsh Agent.id 即会话 id） */
@@ -86,8 +89,9 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 export async function resolveJobPath(
   client: JenkinsClient,
   name: string,
+  cache?: JobCache,
 ): Promise<{ fullName: string; displayName?: string }> {
-  const result = await resolveJob(client, name)
+  const result = await resolveJob(client, name, true, cache)
   if (result.resolved && result.fullName) {
     return { fullName: result.fullName, displayName: result.candidates?.[0]?.displayName }
   }

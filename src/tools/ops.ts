@@ -78,7 +78,7 @@ export function defineOpsTools(deps: JenkinsToolsDeps): ToolDefinition[] {
       output: { schema: { type: 'json', description: 'WorkspaceInfo' }, render: (_args, value) => textContent(value) },
       async execute(args) {
         const client = await deps.getClient(args.connection)
-        const { fullName } = await resolveJobPath(client, args.jobName)
+        const { fullName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         return asJson(await client.getWorkspaceInfo(fullName))
       },
     }),
@@ -92,16 +92,22 @@ export function defineOpsTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         days: { type: 'integer', description: '仅清理 N 天未运行的工作空间（暂不生效）' },
         dryRun: { type: 'boolean', description: '仅预览不执行（默认 true）' },
       },
-      output: { schema: { type: 'json', description: '{ dryRun, info? } 或 { dryRun, ok, message }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ dryRun, jobName, displayName, connection, info? } 或 { dryRun, ok, jobName, displayName, connection, message }' }, render: (_args, value) => textContent(value) },
       async execute(args) {
-        const client = await deps.getClient(args.connection)
-        const { fullName } = await resolveJobPath(client, args.jobName)
+        const connection = deps.registry.resolve(args.connection).name
+        const client = await deps.getClient(connection)
+        const { fullName, displayName } = await resolveJobPath(client, args.jobName, deps.jobCache)
+        const identity = {
+          jobName: fullName,
+          displayName: displayName ?? fullName,
+          connection,
+        }
         if (args.dryRun !== false) {
           // dry-run：只读预览（不调 wipeWorkspace）
-          return asJson({ dryRun: true, info: await client.getWorkspaceInfo(fullName) })
+          return asJson({ dryRun: true, ...identity, info: await client.getWorkspaceInfo(fullName) })
         }
         await client.wipeWorkspace(fullName)
-        return asJson({ dryRun: false, ok: true, message: `已清空工作空间 ${fullName}` })
+        return asJson({ dryRun: false, ok: true, ...identity, message: `已清空工作空间 ${fullName}` })
       },
     }),
 
@@ -178,18 +184,34 @@ export function defineOpsTools(deps: JenkinsToolsDeps): ToolDefinition[] {
 
     defineTool({
       name: 'jenkins_connection_test',
-      description: '测试 Jenkins 连接（轻量 API 请求，返回延迟；不落配置、不泄漏凭据文本）。返回 { ok, message, latencyMs? }。',
+      description: '测试 Jenkins 连接（轻量 API 请求，返回延迟；不落配置、不泄漏凭据文本）。成功与失败均回显解析后的连接名与端点；未知连接不伪造端点。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
       },
-      output: { schema: { type: 'json', description: '{ ok, message, latencyMs? }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ ok, connection?, url?, message, latencyMs? }' }, render: (_args, value) => textContent(value) },
       async execute(args) {
+        let meta: { name: string; url: string } | undefined
         try {
-          const client = await deps.getClient(args.connection)
+          meta = deps.registry.resolve(args.connection)
+          const client = await deps.getClient(meta.name)
           const result = await client.ping()
-          return asJson({ ok: true, message: `连接正常（${result.latencyMs}ms）`, latencyMs: result.latencyMs })
+          return asJson({
+            ok: true,
+            connection: meta.name,
+            url: meta.url,
+            message: `连接正常（${result.latencyMs}ms）`,
+            latencyMs: result.latencyMs,
+          })
         } catch (err) {
-          return asJson({ ok: false, message: err instanceof Error ? err.message : String(err) })
+          const base: Record<string, unknown> = {
+            ok: false,
+            message: err instanceof Error ? err.message : String(err),
+          }
+          if (meta) {
+            base.connection = meta.name
+            base.url = meta.url
+          }
+          return asJson(base)
         }
       },
     }),

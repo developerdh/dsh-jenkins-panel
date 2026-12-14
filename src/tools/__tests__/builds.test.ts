@@ -61,9 +61,15 @@ describe('jenkins_build_trigger', () => {
     const value = await runTool(byName.get('jenkins_build_trigger')!, { jobName: 'project/deploy' }) as Record<string, unknown>
     // 回归（用户报障）：无 wait 时 buildNumber/status 恒缺省，必须被收口剔除，
     // 否则 dsh-tools snapshotJsonValue 校验失败 → "value is not lossless JSON"
-    expect(value).toEqual({ queueId: 42 })
+    expect(value).toEqual({
+      jobName: 'project/deploy',
+      displayName: '部署',
+      connection: 'prod',
+      status: 'queued',
+      queueId: 42,
+      queueUrl: 'https://jenkins.example.com/queue/item/42/',
+    })
     expect('buildNumber' in value).toBe(false)
-    expect('status' in value).toBe(false)
   })
 
   it('wait 已取消（用户要求）：即使传入 wait 也无等待，触发即返回 { queueId }', async () => {
@@ -81,10 +87,46 @@ describe('jenkins_build_trigger', () => {
       pollInterval: 1,
       timeout: 10,
     }) as Record<string, unknown>
-    expect(value).toEqual({ queueId: 7 })
+    expect(value).toMatchObject({ jobName: 'project/deploy', connection: 'prod', status: 'queued', queueId: 7 })
     expect(bed.client.listQueue).not.toHaveBeenCalled()
     expect(bed.client.getBuildStatus).not.toHaveBeenCalled()
     expect(bed.recordTrigger).toHaveBeenCalledWith(expect.objectContaining({ queueId: 7 }))
+  })
+
+  it('触发结果只含数据字段，描述不含实现史措辞', async () => {
+    const { bed, byName } = tools()
+    const trigger = byName.get('jenkins_build_trigger')!
+    expect(trigger.description).not.toContain('用户要求')
+    bed.client.getAllJobsRecursive = vi.fn(async () => JOBS)
+    bed.client.getJobParams = vi.fn(async () => [{ name: 'BRANCH', type: 'StringParameterDefinition' as const, defaultParameterValue: { value: 'main' } }])
+    bed.client.triggerBuild = vi.fn(async () => ({})) // 无 queueUrl → queueId/queueUrl 缺失
+    const value = await runTool(trigger, { jobName: 'project/deploy' }) as Record<string, unknown>
+    expect(value).toEqual({
+      jobName: 'project/deploy', displayName: '部署', connection: 'prod', status: 'queued',
+    })
+    expect(value).not.toHaveProperty('params')
+    expect(value).not.toHaveProperty('buildNumber')
+    expect(value).not.toHaveProperty('message')
+  })
+
+  it('工具解析传入接线层 jobCache', async () => {
+    const { bed, byName } = tools()
+    Object.defineProperty(bed.client, 'endpoint', { value: 'https://jenkins.example.com' })
+    bed.client.getAllJobsRecursive = vi.fn(async () => JOBS)
+    bed.client.getJobParams = vi.fn(async () => [])
+    bed.client.triggerBuild = vi.fn(async () => ({}))
+    const spy = {
+      getQuery: vi.fn(() => undefined),
+      putQuery: vi.fn(),
+      getTree: vi.fn(() => undefined),
+      putTree: vi.fn(),
+      invalidateQuery: vi.fn(),
+      invalidateTree: vi.fn(),
+    }
+    bed.deps.jobCache = spy as never
+    await runTool(byName.get('jenkins_build_trigger')!, { jobName: 'project/deploy' })
+    expect(spy.getQuery).toHaveBeenCalledWith('https://jenkins.example.com', 'project/deploy')
+    expect(spy.putQuery).toHaveBeenCalled()
   })
 
   it('throws with candidates on ambiguous name (never auto-picks)', async () => {
@@ -175,11 +217,11 @@ describe('build_cancel / delete / retry', () => {
 
     const cancel = await runTool(byName.get('jenkins_build_cancel')!, { jobName: 'deploy', buildNumber: 5 }) as { ok: boolean; message: string }
     expect(bed.client.cancelBuild).toHaveBeenCalledWith('project/deploy', 5)
-    expect(cancel.ok).toBe(true)
+    expect(cancel).toMatchObject({ ok: true, jobName: 'project/deploy', displayName: '部署', connection: 'prod', buildNumber: 5 })
 
-    const del = await runTool(byName.get('jenkins_build_delete')!, { jobName: 'project/test', buildNumber: 2 }) as { ok: boolean }
+    const del = await runTool(byName.get('jenkins_build_delete')!, { jobName: 'project/test', buildNumber: 2 }) as Record<string, unknown>
     expect(bed.client.deleteBuild).toHaveBeenCalledWith('project/test', 2)
-    expect(del.ok).toBe(true)
+    expect(del).toMatchObject({ ok: true, jobName: 'project/test', displayName: '测试', connection: 'prod', buildNumber: 2 })
   })
 
   it('retry calls /rebuild and writes registry record', async () => {
@@ -195,7 +237,13 @@ describe('build_cancel / delete / retry', () => {
       displayName: '部署',
       sessionId: 'session-1',
     }))
-    expect(value).toEqual({}) // 无 queueUrl 时 queueId 缺省 → lossless 空对象
+    expect(value).toEqual({
+      jobName: 'project/deploy',
+      displayName: '部署',
+      connection: 'prod',
+      status: 'queued',
+      mode: 'rebuild',
+    })
   })
 
   it('retry queueUrl 解析出 queueId 并返回 { queueId }', async () => {
@@ -203,9 +251,11 @@ describe('build_cancel / delete / retry', () => {
     bed.client.getAllJobsRecursive = vi.fn(async () => JOBS)
     bed.client.retryBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/8/' }))
     const value = await runTool(byName.get('jenkins_build_retry')!, { jobName: 'project/deploy' }) as Record<string, unknown>
-    expect(value).toEqual({ queueId: 8 })
+    expect(value).toMatchObject({
+      jobName: 'project/deploy', displayName: '部署', connection: 'prod', status: 'queued',
+      mode: 'rebuild', queueId: 8, queueUrl: 'https://jenkins.example.com/queue/item/8/',
+    })
     expect('buildNumber' in value).toBe(false)
-    expect('status' in value).toBe(false)
   })
 
   it('retry 回退路径（未装 Rebuilder 插件）：记录回放参数 + 输出 mode', async () => {
@@ -217,7 +267,7 @@ describe('build_cancel / delete / retry', () => {
       params: { BRANCH: 'main' },
     }))
     const value = (await runTool(byName.get('jenkins_build_retry')!, { jobName: 'project/deploy' })) as Record<string, unknown>
-    expect(value).toEqual({ queueId: 12, mode: 'parameters' })
+    expect(value).toMatchObject({ queueId: 12, mode: 'parameters', status: 'queued', connection: 'prod' })
     expect(bed.recordTrigger).toHaveBeenCalledWith(expect.objectContaining({ params: { BRANCH: 'main' } }))
   })
 
@@ -228,7 +278,7 @@ describe('build_cancel / delete / retry', () => {
     const value = await runTool(byName.get('jenkins_build_retry')!, { jobName: 'project/deploy', wait: true, pollInterval: 1, timeout: 10 }) as Record<string, unknown>
     expect(bed.client.getBuildStatus).not.toHaveBeenCalled()
     expect(bed.recordTrigger).toHaveBeenCalledWith(expect.objectContaining({ jobName: 'project/deploy' }))
-    expect(value).toEqual({})
+    expect(value).toMatchObject({ jobName: 'project/deploy', connection: 'prod', status: 'queued', mode: 'rebuild' })
   })
 })
 

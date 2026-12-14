@@ -95,6 +95,27 @@ describe('认证与 URL 拼装', () => {
 })
 
 describe('Job 系列', () => {
+  it('endpoint strips trailing slash', () => {
+    const client = new JenkinsClient({ url: `${U}///`, token: 't' })
+    expect(client.endpoint).toBe(U)
+  })
+
+  it('probeJob requests lightweight tree and maps 404/403', async () => {
+    const seen: AxiosRequestConfig[] = []
+    const ok = createClient((cfg) => {
+      seen.push(cfg)
+      return { data: { name: 'deploy', fullName: 'project/deploy', displayName: '部署', _class: 'hudson.model.FreeStyleProject', buildable: true } }
+    })
+    await expect(ok.probeJob('project/deploy')).resolves.toMatchObject({ fullName: 'project/deploy', displayName: '部署' })
+    expect(seen[0].url).toBe('/job/project/job/deploy/api/json')
+    expect(seen[0].params).toEqual({ tree: 'name,fullName,displayName,_class,buildable' })
+
+    const missing = createClient(() => httpError(404, {} as AxiosRequestConfig))
+    await expect(missing.probeJob('project/deploy')).rejects.toMatchObject({ kind: 'not-found' })
+    const denied = createClient(() => httpError(403, {} as AxiosRequestConfig))
+    await expect(denied.probeJob('project/deploy')).rejects.toMatchObject({ kind: 'forbidden' })
+  })
+
   it('getJobInfo requests depth=1', async () => {
     const seen: AxiosRequestConfig[] = []
     const client = createClient((cfg) => {

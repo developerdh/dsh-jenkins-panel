@@ -102,10 +102,11 @@ dsh-jenkins-panel/
 24 个工具，分三组注册（jobs 5 / builds 10 / ops 9），统一收在一个 `ctx.effect` 内，
 卸载时逆序注销（`ctx.tools.register` 返回的 disposer 是唯一注销通道）。
 
-- 依赖（`JenkinsToolsDeps`）：连接注册表、`getClient`、触发记录注册表、工作区解析、连接清单数据源。
+- 依赖（`JenkinsToolsDeps`）：连接注册表、`getClient`、解析缓存、触发记录注册表、工作区解析、连接清单数据源。
 - 每个工具带可选 `connection`；`jenkins_connection_list` 例外（枚举全部连接，无 `connection`）。
-- 名称解析统一走 `resolver.ts`：fullName 精确 → displayName 精确 → 唯一模糊；多候选返回
-  `candidates` 交由模型确认，**绝不自动选择**。
+- 名称解析统一走 `resolver.ts`：完整路径直查 → 查询缓存命中后轻量验证 → 树缓存/遍历 → 评分；
+  仅 404 回退，403/5xx/网络错误原样抛出。文件夹不作为命中或候选；多候选返回 `candidates`
+  交由模型确认，**绝不自动选择**。解析与搜索在 300 秒内复用按端点分键的缓存。
 - 触发类工具顺序固定：解析名称 → 现拉参数 → 合并默认值 → 触发；成功后写触发记录。
 - 返回值为 lossless-JSON（`output.schema` 校验），`undefined` 统一剔除。
 
@@ -118,7 +119,7 @@ dsh-jenkins-panel/
 （白名单校验相对路径，防路径穿越）。
 
 - 方法与数据模型见 [interface-and-data-model.md §5](./interface-and-data-model.md#5-面板-host-路由)。
-- 与工具同源：同样解析连接与任务名、同样做错误映射；面板不享受额外权限。
+- 与工具同源：同样解析连接与任务名、复用同一解析缓存、同样做错误映射；面板不享受额外权限。
 - 日志强制分页：`build.log` 缺省 `tail=500`，UI 按 200 行尾部 + 分段翻页；实时跟随走
   `build.log.stream` 增量续传。
 - 路由注册同样经 `ctx.effect` 注销（同层重复注册会直接失败，重载后不得残留）。

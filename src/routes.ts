@@ -16,6 +16,7 @@ import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 
 import { JenkinsApiError, JenkinsClient } from './jenkins/client.js'
 import type { ConnectionRegistry, ConnectionSummary, JenkinsConnectionMeta } from './jenkins/connection.js'
+import type { JobCache } from './jenkins/job-cache.js'
 import { normalizeAdvanced, type SettingsPayload } from './jenkins/settings.js'
 import type { TriggerRegistry, TriggerStatus } from './jenkins/registry.js'
 import { UNKNOWN_WORKSPACE_ID } from './jenkins/registry.js'
@@ -28,6 +29,8 @@ export interface JenkinsRoutesDeps {
   registry: ConnectionRegistry
   /** 连接客户端工厂：clientFor(registry, ctx.credentials, name) 绑定 */
   getClient: (connection?: string) => Promise<JenkinsClient>
+  /** 任务解析缓存（接线方提供；缺省为不缓存） */
+  jobCache?: JobCache
   /** 触发记录注册表（triggered.*） */
   triggerRegistry: TriggerRegistry
   /** conn.list 数据源：listConnections(registry, ctx.credentials) 绑定（不含 URL/凭据） */
@@ -204,7 +207,7 @@ async function withResolvedClient<T>(
   fn: (client: JenkinsClient, fullName: string) => Promise<T>,
 ): Promise<T> {
   const client = await deps.getClient(body.connection)
-  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'))
+  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'), deps.jobCache)
   return fn(client, fullName)
 }
 
@@ -268,7 +271,7 @@ async function sessionCwd(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ c
 /** build.log：必带 tail/limit（缺省 tail=500），超限追加分页提示（路由口径；工具层为拒绝） */
 async function buildLog(body: RouteBody, deps: JenkinsRoutesDeps): Promise<unknown> {
   const client = await deps.getClient(body.connection)
-  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'))
+  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'), deps.jobCache)
   const limit = asInt(body.limit)
   const tail = asInt(body.tail)
   const out = await client.getBuildLog(fullName, asInt(body.buildNumber), {
@@ -289,7 +292,7 @@ async function buildLog(body: RouteBody, deps: JenkinsRoutesDeps): Promise<unkno
  */
 async function buildLogStream(body: RouteBody, deps: JenkinsRoutesDeps): Promise<unknown> {
   const client = await deps.getClient(body.connection)
-  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'))
+  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'), deps.jobCache)
   return client.getProgressiveLog(fullName, asInt(body.buildNumber), asInt(body.startByte) ?? 0)
 }
 
@@ -302,7 +305,7 @@ async function buildLogStream(body: RouteBody, deps: JenkinsRoutesDeps): Promise
  */
 async function buildRetry(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ ok: boolean; message: string }> {
   const client = await deps.getClient(body.connection)
-  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'))
+  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'), deps.jobCache)
   const result = await client.retryBuild(fullName, asInt(body.buildNumber))
   return {
     ok: true,
@@ -316,7 +319,7 @@ async function buildRetry(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ o
 /** build.cancel：排队中=取消排队（queueId 或按 jobName 查 queue.list），运行中=stop */
 async function buildCancel(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ ok: boolean; message: string }> {
   const client = await deps.getClient(body.connection)
-  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'))
+  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'), deps.jobCache)
   const buildNumber = asInt(body.buildNumber)
   if (buildNumber != null && buildNumber > 0) {
     await client.cancelBuild(fullName, buildNumber)
@@ -337,7 +340,7 @@ async function buildCancel(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ 
 /** build.delete：删除构建记录（仅终态；面板按状态显隐按钮） */
 async function buildDelete(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ ok: boolean; message: string }> {
   const client = await deps.getClient(body.connection)
-  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'))
+  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'), deps.jobCache)
   const buildNumber = asInt(body.buildNumber)
   if (buildNumber == null) throw new Error('缺少参数 buildNumber')
   await client.deleteBuild(fullName, buildNumber)
@@ -346,7 +349,7 @@ async function buildDelete(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ 
 
 async function workspaceCleanup(body: RouteBody, deps: JenkinsRoutesDeps): Promise<unknown> {
   const client = await deps.getClient(body.connection)
-  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'))
+  const { fullName } = await resolveJobPath(client, requireString(body, 'jobName'), deps.jobCache)
   if (body.dryRun !== false) {
     // dry-run：只读预览（含工作空间信息）；days 参数暂不生效（见变更记录）
     return { dryRun: true, info: await client.getWorkspaceInfo(fullName) }
@@ -387,7 +390,7 @@ async function handleFileDownload(
     return
   }
   const client = await deps.getClient(connection)
-  const { fullName } = await resolveJobPath(client, jobName)
+  const { fullName } = await resolveJobPath(client, jobName, deps.jobCache)
   const artifacts = await client.getBuildArtifacts(fullName, buildNumber)
   const artifact = artifacts.find((a) => a.relativePath === relativePath)
   if (!artifact) {
