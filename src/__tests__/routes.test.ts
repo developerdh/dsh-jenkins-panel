@@ -123,6 +123,26 @@ async function invoke(route: WebRoute, method: string, url: string, body?: unkno
   return res
 }
 
+describe('任务解析缓存接线', () => {
+  it('路由解析传入接线层 jobCache', async () => {
+    const spy = {
+      getQuery: vi.fn(() => undefined),
+      putQuery: vi.fn(),
+      getTree: vi.fn(() => undefined),
+      putTree: vi.fn(),
+      invalidateQuery: vi.fn(),
+      invalidateTree: vi.fn(),
+    }
+    const bed = createBed({ jobCache: spy as never })
+    Object.defineProperty(bed.client, 'endpoint', { value: 'https://jenkins.example.com' })
+    bed.client.getAllJobsRecursive = vi.fn(async () => [{ name: 'deploy', fullName: 'project/deploy', url: 'u', displayName: '部署' }])
+    const res = await invoke(bed.route, 'POST', '/jenkins/api/job.info', { jobName: 'project/deploy' })
+    expect(res.payload).toMatchObject({ ok: true })
+    expect(spy.getQuery).toHaveBeenCalledWith('https://jenkins.example.com', 'project/deploy')
+    expect(spy.putQuery).toHaveBeenCalled()
+  })
+})
+
 describe('路由注册与信封', () => {
   it('registers a prefix route at /jenkins/api', () => {
     const { route } = createBed()

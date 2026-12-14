@@ -49,6 +49,15 @@ export interface JenkinsClientOptions {
   adapter?: AxiosAdapter
 }
 
+/** probeJob 轻量返回面（只含解析所需的任务身份与文件夹判定） */
+export interface JobProbe {
+  name: string
+  fullName?: string
+  displayName?: string
+  _class?: string
+  buildable?: boolean
+}
+
 /** 日志切片查询（tail 与 limit 至少其一；缺省 tail=500） */
 export interface JenkinsLogQuery {
   /** 起始行号（0-based，含） */
@@ -172,6 +181,11 @@ export class JenkinsClient {
   private readonly http: AxiosInstance
   private readonly url: string
 
+  /** 去尾斜杠的 Jenkins 端点；任务缓存按此分键（连接改名不影响命中） */
+  get endpoint(): string {
+    return this.url
+  }
+
   constructor(options: JenkinsClientOptions) {
     const baseUrl = options.url.replace(/\/+$/, '')
     if (!/^https?:\/\//.test(baseUrl)) {
@@ -232,6 +246,15 @@ export class JenkinsClient {
   /** job_list：根级任务列表 */
   listJobs(): Promise<JobReference[]> {
     return this.fetchJobs('/api/json', 'jobs[name,url,color,_class,fullName,displayName,description]', 'listJobs')
+  }
+
+  /** 单任务轻量探测：只取解析所需字段；404/403 由 mapError 原样映射 */
+  probeJob(fullName: string): Promise<JobProbe> {
+    return this.get<JobProbe>(
+      `${this.jobPath(fullName)}/api/json`,
+      { params: { tree: 'name,fullName,displayName,_class,buildable' } },
+      `probeJob:${fullName}`,
+    )
   }
 
   /** job_info：任务详情（depth=1 带回 builds/property 等） */

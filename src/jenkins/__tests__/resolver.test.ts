@@ -8,7 +8,8 @@
  */
 import { describe, expect, it, vi } from 'vitest'
 
-import type { JenkinsClient } from '../client.js'
+import { JenkinsApiError, type JenkinsClient } from '../client.js'
+import { createJobCache } from '../job-cache.js'
 import type { JobReference } from '../types.js'
 import { jobToMatch, resolveJob, scoreJob, searchJobs } from '../resolver.js'
 
@@ -21,7 +22,15 @@ const FIXTURES: JobReference[] = [
 ]
 
 function client(): JenkinsClient {
-  return { getAllJobsRecursive: vi.fn(async () => FIXTURES) } as unknown as JenkinsClient
+  return {
+    endpoint: 'https://jenkins.example.com',
+    getAllJobsRecursive: vi.fn(async () => FIXTURES),
+    probeJob: vi.fn(async (fullName: string) => {
+      const job = FIXTURES.find((j) => j.fullName === fullName)
+      if (!job) throw new JenkinsApiError('not-found', '资源未找到', 404)
+      return { name: job.name, fullName: job.fullName, displayName: job.displayName, _class: job._class }
+    }),
+  } as unknown as JenkinsClient
 }
 
 describe('scoreJob（评分器档位）', () => {
@@ -132,6 +141,78 @@ describe('resolveJob', () => {
     const empty = await resolveJob(client(), '   ')
     expect(empty.resolved).toBe(false)
     expect(empty.message).toContain('不能为空')
+  })
+})
+
+describe('解析阶梯与缓存', () => {
+  it('完整路径命中只探测一次，不遍历树', async () => {
+    const c = client()
+    const res = await resolveJob(c, 'project/deploy')
+    expect(res.fullName).toBe('project/deploy')
+    expect(c.probeJob).toHaveBeenCalledOnce()
+    expect(c.getAllJobsRecursive).not.toHaveBeenCalled()
+  })
+
+  it('四五层路径命中', async () => {
+    const c = client()
+    ;(c.probeJob as ReturnType<typeof vi.fn>).mockResolvedValue({
+      name: 'build', fullName: 'a/b/c/d', displayName: '深层任务', _class: 'hudson.model.FreeStyleProject',
+    })
+    const res = await resolveJob(c, 'a/b/c/d')
+    expect(res.fullName).toBe('a/b/c/d')
+    expect(c.getAllJobsRecursive).not.toHaveBeenCalled()
+  })
+
+  it('404 回退完整解析；403 原样抛出且不遍历', async () => {
+    const fallback = client()
+    ;(fallback.probeJob as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new JenkinsApiError('not-found', '未找到', 404))
+    await expect(resolveJob(fallback, 'project/deploy')).resolves.toMatchObject({ fullName: 'project/deploy' })
+    expect(fallback.getAllJobsRecursive).toHaveBeenCalledOnce()
+
+    const denied = client()
+    ;(denied.probeJob as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new JenkinsApiError('forbidden', '权限不足', 403))
+    await expect(resolveJob(denied, 'project/deploy')).rejects.toMatchObject({ kind: 'forbidden' })
+    expect(denied.getAllJobsRecursive).not.toHaveBeenCalled()
+  })
+
+  it('查询缓存命中后验证，不再遍历；删除后失效重解析', async () => {
+    const cache = createJobCache({ now: () => 1 })
+    const c = client()
+    const first = await resolveJob(c, '部署', true, cache)
+    expect(first.fullName).toBe('project/deploy')
+    expect(c.getAllJobsRecursive).toHaveBeenCalledOnce()
+
+    const second = await resolveJob(c, '部署', true, cache)
+    expect(second.fullName).toBe('project/deploy')
+    expect(c.getAllJobsRecursive).toHaveBeenCalledOnce()
+    expect(c.probeJob).toHaveBeenCalledWith('project/deploy')
+
+    ;(c.probeJob as ReturnType<typeof vi.fn>).mockImplementation(async () => {
+      throw new JenkinsApiError('not-found', '未找到', 404)
+    })
+    ;(c.getAllJobsRecursive as ReturnType<typeof vi.fn>).mockResolvedValue(FIXTURES.filter((j) => j.fullName !== 'project/deploy'))
+    const afterDelete = await resolveJob(c, '部署', true, cache)
+    expect(afterDelete.resolved).toBe(false)
+    expect(c.getAllJobsRecursive).toHaveBeenCalledTimes(2)
+  })
+
+  it('树缓存：同一端点 300 秒内第二次搜索不遍历', async () => {
+    const cache = createJobCache({ now: () => 1 })
+    const c = client()
+    await searchJobs(c, '部署', 20, cache)
+    await searchJobs(c, '测试', 20, cache)
+    expect(c.getAllJobsRecursive).toHaveBeenCalledOnce()
+  })
+
+  it('文件夹不作为解析候选', async () => {
+    const c = client()
+    ;(c.getAllJobsRecursive as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { name: 'folder', fullName: 'folder', url: 'f', _class: 'com.cloudbees.hudson.plugins.folder.Folder' },
+    ])
+    ;(c.probeJob as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      name: 'folder', fullName: 'folder', _class: 'com.cloudbees.hudson.plugins.folder.Folder',
+    })
+    await expect(resolveJob(c, 'folder')).resolves.toMatchObject({ resolved: false })
   })
 })
 

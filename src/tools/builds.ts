@@ -3,10 +3,9 @@
  *
  * 契约来源：docs/design/interface-and-data-model.md §3/§4/§7。
  * - build_trigger 顺序（architecture §2.3）：解析名称 → 现拉参数 → 校验/合并 → 触发；
- *   成功后写触发记录注册表（recordTriggered，会话上下文缺失则跳过）；
- *   **不提供 wait 入口（用户要求取消）**：恒不等待、触发即返回 { queueId? }；
- * - build_retry 保留 wait（用户未要求取消）：/rebuild 后轮询 lastBuild 变化至终态，
- *   pollInterval 下限 1s、timeout 上限 30min（可参数覆盖）；
+ *   成功后写触发记录注册表（recordTriggered，会话上下文缺失则跳过）；恒不等待，
+ *   触发即返回任务身份、连接与队列信息；
+ * - build_retry：/rebuild 404 时回退为读取上次参数重新触发；恒不等待，结果含 mode；
  * - build_log：tail/limit 必带其一（无则拒绝，验收口径），超限追加分页提示。
  */
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -38,31 +37,39 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_trigger',
       description:
-        '触发Jenkins任务构建。内部顺序：解析名称 → 现拉参数 → 校验/合并 → 触发；成功后写入触发记录。**恒不等待**，立即返回 { queueId? }（用户要求取消 wait 入口，避免触发被阻塞）；构建状态后续可用 jenkins_build_status 查询。',
+        '触发Jenkins任务构建。内部顺序：解析名称 → 现拉参数 → 校验/合并 → 触发；成功后写入触发记录。立即返回任务完整路径、显示名、连接、状态与队列信息，不等待构建完成；构建状态后续可用 jenkins_build_status 查询。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径（多候选时停下询问）', required: true },
         parameters: { type: 'object', additionalProperties: true, description: '构建参数（覆盖默认值；缺省用任务默认参数）' },
         delay: { type: 'integer', description: '延迟触发（秒）' },
       },
-      output: { schema: { type: 'json', description: '{ queueId? }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ jobName, displayName, connection, status, queueId?, queueUrl? }' }, render: (_args, value) => textContent(value) },
       async execute(args, exec) {
-        const client = await deps.getClient(args.connection)
-        const { fullName, displayName } = await resolveJobPath(client, args.jobName)
+        const connection = deps.registry.resolve(args.connection).name
+        const client = await deps.getClient(connection)
+        const { fullName, displayName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         const definitions = await client.getJobParams(fullName)
         const merged = mergeParams(definitions, args.parameters)
         if (args.delay && args.delay > 0) await sleep(args.delay * 1000)
         const { queueUrl } = await client.triggerBuild(fullName, merged)
         const queueId = queueIdFromUrl(queueUrl)
-        // 用户要求：取消 wait——恒不等待，触发即返回（buildNumber/status 不再输出）
+        const result = {
+          jobName: fullName,
+          displayName: displayName ?? fullName,
+          connection,
+          status: 'queued',
+          ...(queueId === undefined ? {} : { queueId }),
+          ...(queueUrl === undefined ? {} : { queueUrl }),
+        }
         await recordTriggered(deps, exec, {
-          connection: args.connection ?? deps.registry.defaultConnection,
+          connection,
           jobName: fullName,
           displayName: displayName ?? fullName,
           queueId,
           params: merged,
         })
-        return asJson({ queueId })
+        return asJson(result)
       },
     }),
 
@@ -77,7 +84,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
       output: { schema: { type: 'json', description: 'BuildInfo' }, render: (_args, value) => textContent(value) },
       async execute(args) {
         const client = await deps.getClient(args.connection)
-        const { fullName } = await resolveJobPath(client, args.jobName)
+        const { fullName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         return asJson(await client.getBuildStatus(fullName, args.buildNumber))
       },
     }),
@@ -93,7 +100,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
       output: { schema: { type: 'json', description: 'BuildInfo（含原始扩展字段）' }, render: (_args, value) => textContent(value) },
       async execute(args) {
         const client = await deps.getClient(args.connection)
-        const { fullName } = await resolveJobPath(client, args.jobName)
+        const { fullName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         return asJson(await client.getBuildInfo(fullName, args.buildNumber))
       },
     }),
@@ -116,7 +123,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
           throw new Error('build_log 必须指定 tail 或 limit 之一（防止全量拉取日志；可用 startLine/limit 分页）')
         }
         const client = await deps.getClient(args.connection)
-        const { fullName } = await resolveJobPath(client, args.jobName)
+        const { fullName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         const out = await client.getBuildLog(fullName, args.buildNumber, {
           startLine: args.startLine,
           limit: args.limit,
@@ -142,7 +149,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
       output: { schema: { type: 'json', description: 'BuildHistory' }, render: (_args, value) => textContent(value) },
       async execute(args) {
         const client = await deps.getClient(args.connection)
-        const { fullName } = await resolveJobPath(client, args.jobName)
+        const { fullName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         return asJson(await client.getBuildHistory(fullName, { limit: args.limit ?? 20, status: args.status as BuildResult | undefined }))
       },
     }),
@@ -174,27 +181,35 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_retry',
       description:
-        '重试Jenkins构建（复用上次构建参数，优先 POST /rebuild；该端点 404=目标 Jenkins 未装 Rebuilder 插件时，自动回退为「读上次参数 + buildWithParameters 重新触发」，mode=parameters）。**恒不等待**，立即返回 { queueId? }；构建状态后续可用 jenkins_build_status 查询。',
+        '重试Jenkins构建（复用上次构建参数，优先 POST /rebuild；该端点 404=目标 Jenkins 未装 Rebuilder 插件时，自动回退为「读上次参数 + buildWithParameters 重新触发」）。立即返回任务完整路径、显示名、连接、状态、重试路径与队列信息，不等待构建完成。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径', required: true },
       },
-      output: { schema: { type: 'json', description: '{ queueId?, mode? }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ jobName, displayName, connection, status, mode, queueId?, queueUrl? }' }, render: (_args, value) => textContent(value) },
       async execute(args, exec) {
-        const client = await deps.getClient(args.connection)
-        const { fullName, displayName } = await resolveJobPath(client, args.jobName)
+        const connection = deps.registry.resolve(args.connection).name
+        const client = await deps.getClient(connection)
+        const { fullName, displayName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         const { queueUrl, mode, params } = await client.retryBuild(fullName)
         const queueId = queueIdFromUrl(queueUrl)
-        // 用户要求：retry 同 trigger 取消 wait——恒不等待，重试即返回（buildNumber/status 不再输出）。
         // 参数采样：回退路径（mode=parameters）能拿到回放参数，写进记录让总览显示真实参数。
         await recordTriggered(deps, exec, {
-          connection: args.connection ?? deps.registry.defaultConnection,
+          connection,
           jobName: fullName,
           displayName: displayName ?? fullName,
           queueId,
           params: params ?? {},
         })
-        return asJson({ queueId, mode: mode === 'parameters' ? mode : undefined })
+        return asJson({
+          jobName: fullName,
+          displayName: displayName ?? fullName,
+          connection,
+          status: 'queued',
+          mode: mode === 'parameters' ? 'parameters' : 'rebuild',
+          ...(queueId === undefined ? {} : { queueId }),
+          ...(queueUrl === undefined ? {} : { queueUrl }),
+        })
       },
     }),
 
@@ -206,12 +221,20 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         jobName: { type: 'string', description: '任务名或路径', required: true },
         buildNumber: { type: 'integer', description: '构建号', required: true },
       },
-      output: { schema: { type: 'json', description: '{ ok, message }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ ok, jobName, displayName, connection, buildNumber, message }' }, render: (_args, value) => textContent(value) },
       async execute(args) {
-        const client = await deps.getClient(args.connection)
-        const { fullName } = await resolveJobPath(client, args.jobName)
+        const connection = deps.registry.resolve(args.connection).name
+        const client = await deps.getClient(connection)
+        const { fullName, displayName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         await client.cancelBuild(fullName, args.buildNumber)
-        return asJson({ ok: true, message: `已请求停止 ${fullName} #${args.buildNumber}` })
+        return asJson({
+          ok: true,
+          jobName: fullName,
+          displayName: displayName ?? fullName,
+          connection,
+          buildNumber: args.buildNumber,
+          message: `已请求停止 ${fullName} #${args.buildNumber}`,
+        })
       },
     }),
 
@@ -223,12 +246,20 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         jobName: { type: 'string', description: '任务名或路径', required: true },
         buildNumber: { type: 'integer', description: '构建号', required: true },
       },
-      output: { schema: { type: 'json', description: '{ ok, message }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ ok, jobName, displayName, connection, buildNumber, message }' }, render: (_args, value) => textContent(value) },
       async execute(args) {
-        const client = await deps.getClient(args.connection)
-        const { fullName } = await resolveJobPath(client, args.jobName)
+        const connection = deps.registry.resolve(args.connection).name
+        const client = await deps.getClient(connection)
+        const { fullName, displayName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         await client.deleteBuild(fullName, args.buildNumber)
-        return asJson({ ok: true, message: `已删除构建 ${fullName} #${args.buildNumber}` })
+        return asJson({
+          ok: true,
+          jobName: fullName,
+          displayName: displayName ?? fullName,
+          connection,
+          buildNumber: args.buildNumber,
+          message: `已删除构建 ${fullName} #${args.buildNumber}`,
+        })
       },
     }),
 
@@ -243,7 +274,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
       output: { schema: { type: 'json', description: 'Artifact[]' }, render: (_args, value) => textContent(value) },
       async execute(args) {
         const client = await deps.getClient(args.connection)
-        const { fullName } = await resolveJobPath(client, args.jobName)
+        const { fullName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         return asJson(await client.getBuildArtifacts(fullName, args.buildNumber))
       },
     }),

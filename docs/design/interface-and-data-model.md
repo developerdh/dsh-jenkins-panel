@@ -188,15 +188,15 @@ interface SettingsPayload {
 
 | 工具 | 入参 | 返回 |
 |---|---|---|
-| `jenkins_build_trigger` | `connection?`, `jobName`, `parameters?`, `delay?` | `{ queueId? }`；不等待，触发即返回 |
+| `jenkins_build_trigger` | `connection?`, `jobName`, `parameters?`, `delay?` | `{ jobName, displayName, connection, status: 'queued', queueId?, queueUrl? }`；不等待，触发即返回 |
 | `jenkins_build_status` | `connection?`, `jobName`, `buildNumber?` | `BuildInfo`（缺省最新） |
 | `jenkins_build_info` | `connection?`, `jobName`, `buildNumber?` | `BuildInfo` 原始 JSON（含 `actions`/`changeSet`） |
 | `jenkins_build_log` | `connection?`, `jobName`, `buildNumber?`, `startLine?`, `limit?`, `tail?` | `LogOutput`；`tail`/`limit` 必带其一，超限追加分页提示 |
 | `jenkins_build_history` | `connection?`, `jobName`, `limit?`, `status?` | `BuildHistory`（`totalCount` 为状态过滤后总数） |
 | `jenkins_build_history_all` | `connection?`, `page?`, `pageSize?`, `perJobLimit?` | `AllBuildHistoryResult`（当前连接全部 Job，按构建时间倒序归并分页） |
-| `jenkins_build_retry` | `connection?`, `jobName` | `{ queueId?, mode? }`；不等待。`mode=parameters` 表示 `/rebuild` 不可用（未装 Rebuilder 插件），已按上次构建参数重新触发 |
-| `jenkins_build_cancel` | `connection?`, `jobName`, `buildNumber` | `{ ok, message }` |
-| `jenkins_build_delete` | `connection?`, `jobName`, `buildNumber` | `{ ok, message }` |
+| `jenkins_build_retry` | `connection?`, `jobName` | `{ jobName, displayName, connection, status: 'queued', mode, queueId?, queueUrl? }`；不等待。`mode=rebuild\|parameters`，后者表示 `/rebuild` 不可用（未装 Rebuilder 插件），已按上次构建参数重新触发 |
+| `jenkins_build_cancel` | `connection?`, `jobName`, `buildNumber` | `{ ok, jobName, displayName, connection, buildNumber, message }` |
+| `jenkins_build_delete` | `connection?`, `jobName`, `buildNumber` | `{ ok, jobName, displayName, connection, buildNumber, message }` |
 | `jenkins_build_artifacts` | `connection?`, `jobName`, `buildNumber?` | `Artifact[]` |
 
 ### 队列 / 工作空间 / 结构 / 连接
@@ -206,11 +206,11 @@ interface SettingsPayload {
 | `jenkins_queue_list` | `connection?` | `QueueItem[]` |
 | `jenkins_queue_cancel` | `connection?`, `queueId` | `{ ok, message }` |
 | `jenkins_workspace_info` | `connection?`, `jobName` | `WorkspaceInfo` |
-| `jenkins_workspace_cleanup` | `connection?`, `jobName`, `days?`, `dryRun?`（默认 true） | `{ dryRun: true, info }` 或 `{ dryRun: false, ok, message }`；`days` 当前不生效 |
+| `jenkins_workspace_cleanup` | `connection?`, `jobName`, `days?`, `dryRun?`（默认 true） | `{ dryRun: true, jobName, displayName, connection, info }` 或 `{ dryRun: false, ok, jobName, displayName, connection, message }`；`days` 当前不生效 |
 | `jenkins_folder_list` | `connection?`, `folder?`, `depth?`（默认 1） | `FolderTreeNode[]`；folder 节点带 `children` |
 | `jenkins_view_list` | `connection?` | `ViewInfo[]` |
 | `jenkins_view_jobs` | `connection?`, `viewName` | `JobReference[]` |
-| `jenkins_connection_test` | `connection?` | `{ ok, message, latencyMs? }`（不发凭据文本） |
+| `jenkins_connection_test` | `connection?` | `{ ok, connection?, url?, message, latencyMs? }`（不发凭据文本；未知连接不伪造 `connection`/`url`） |
 | `jenkins_connection_list` | **无 `connection`** | `{ name, url, isDefault, hasToken }[]`（含端点 URL 便于判别环境，不含凭据） |
 
 ---
@@ -320,4 +320,4 @@ const { ok, value, error } = await res.json()
 补充约定：
 
 - 构建/任务已被删除或改名导致的 404，面板按「记录失效」处理：给出归因与删除入口，不再透传原始文案。
-- `jenkins_build_retry` 在 `/rebuild` 不存在时不算失败（回退重触发），仅 `mode=parameters` 标记来源。
+- `jenkins_build_retry` 在 `/rebuild` 不存在时不算失败（回退重触发）；`mode` 恒返回，`parameters` 标记回退来源。

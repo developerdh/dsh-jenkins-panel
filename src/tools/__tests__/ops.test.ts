@@ -56,6 +56,7 @@ describe('jenkins_workspace_info / workspace_cleanup', () => {
     expect(bed.client.getWorkspaceInfo).toHaveBeenCalled()
     expect(bed.client.wipeWorkspace).not.toHaveBeenCalled()
     expect(value.dryRun).toBe(true)
+    expect(value).toMatchObject({ jobName: 'project/deploy', displayName: '部署', connection: 'prod' })
     expect(value.info).toBeDefined()
   })
 
@@ -66,6 +67,7 @@ describe('jenkins_workspace_info / workspace_cleanup', () => {
     expect(bed.client.wipeWorkspace).toHaveBeenCalledWith('project/deploy')
     expect(value.dryRun).toBe(false)
     expect(value.ok).toBe(true)
+    expect(value).toMatchObject({ jobName: 'project/deploy', displayName: '部署', connection: 'prod' })
   })
 
   it('accepts days param (暂不生效，不报错)', async () => {
@@ -120,9 +122,18 @@ describe('jenkins_connection_test', () => {
     bed.client.ping = vi.fn(async () => ({ ok: true, latencyMs: 23 }))
     const value = await runTool(byName.get('jenkins_connection_test')!, {}) as { ok: boolean; message: string; latencyMs?: number }
     expect(value.ok).toBe(true)
+    expect(value).toMatchObject({ connection: 'prod', url: 'https://jenkins.example.com' })
     expect(value.latencyMs).toBe(23)
     expect(value.message).toContain('23ms')
     expect(JSON.stringify(value)).not.toContain('token')
+  })
+
+  it('unknown connection reports failure without a fabricated url', async () => {
+    const { byName } = tools()
+    const value = await runTool(byName.get('jenkins_connection_test')!, { connection: 'missing' }) as Record<string, unknown>
+    expect(value).toMatchObject({ ok: false })
+    expect(value).not.toHaveProperty('url')
+    expect(value).not.toHaveProperty('connection')
   })
 
   it('returns ok=false with friendly message on failure (no token leaked)', async () => {
@@ -130,6 +141,7 @@ describe('jenkins_connection_test', () => {
     const byName = new Map(defineOpsTools(bed.deps).map((t) => [t.name, t]))
     const value = await runTool(byName.get('jenkins_connection_test')!, {}) as { ok: boolean; message: string }
     expect(value.ok).toBe(false)
+    expect(value).toMatchObject({ connection: 'prod', url: 'https://jenkins.example.com' })
     expect(value.message).toContain('no token')
     // 错误文案可以含 ref 名（提示配置），但不得返回凭据值本身
     expect(value.message).not.toContain('tok123')

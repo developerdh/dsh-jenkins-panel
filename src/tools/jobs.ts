@@ -53,7 +53,7 @@ export function defineJobTools(deps: JenkinsToolsDeps): ToolDefinition[] {
       output: { schema: { type: 'json', description: 'SearchJobsResult' }, render: (_args, value) => textContent(value) },
       async execute(args) {
         const client = await deps.getClient(args.connection)
-        return asJson(await searchJobs(client, args.query, args.limit ?? 20))
+        return asJson(await searchJobs(client, args.query, args.limit ?? 20, deps.jobCache))
       },
     }),
 
@@ -82,7 +82,7 @@ export function defineJobTools(deps: JenkinsToolsDeps): ToolDefinition[] {
       output: { schema: { type: 'json', description: 'JobInfo' }, render: (_args, value) => textContent(value) },
       async execute(args) {
         const client = await deps.getClient(args.connection)
-        const { fullName } = await resolveJobPath(client, args.jobName)
+        const { fullName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         return asJson(await client.getJobInfo(fullName))
       },
     }),
@@ -97,7 +97,7 @@ export function defineJobTools(deps: JenkinsToolsDeps): ToolDefinition[] {
       output: { schema: { type: 'json', description: 'ParameterDefinition[]' }, render: (_args, value) => textContent(value) },
       async execute(args) {
         const client = await deps.getClient(args.connection)
-        const { fullName } = await resolveJobPath(client, args.jobName)
+        const { fullName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         return asJson(await client.getJobParams(fullName))
       },
     }),
