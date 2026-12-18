@@ -540,6 +540,33 @@ describe('缺口补齐', () => {
     expect(builds.map((b) => b.number)).toEqual([7])
   })
 
+  it('getQueueItem：带单次超时参数请求队列项，404 返回 undefined，其它错误按 §7 抛出', async () => {
+    const seen: AxiosRequestConfig[] = []
+    const ok = createClient((cfg) => {
+      seen.push(cfg)
+      return { data: { id: 42, executable: { number: 7, url: 'u' } } }
+    })
+    const item = await ok.getQueueItem(42, 5000)
+    expect(seen[0].url).toBe('/queue/item/42/api/json')
+    expect(seen[0].timeout).toBe(5000)
+    expect(item?.executable?.number).toBe(7)
+
+    const notFound = createClient((cfg) => {
+      throw httpError(404, cfg)
+    })
+    await expect(notFound.getQueueItem(42)).resolves.toBeUndefined()
+
+    const serverError = createClient((cfg) => {
+      throw httpError(500, cfg)
+    })
+    await expect(serverError.getQueueItem(42)).rejects.toMatchObject({ name: 'JenkinsApiError', kind: 'server-error' })
+
+    const unauthorized = createClient((cfg) => {
+      throw httpError(401, cfg)
+    })
+    await expect(unauthorized.getQueueItem(42)).rejects.toMatchObject({ kind: 'unauthorized' })
+  })
+
   it('getProgressiveLog maps HTTP errors to JenkinsApiError', async () => {
     const client = createClient((cfg) => {
       throw httpError(401, cfg)

@@ -10,8 +10,20 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import type { JenkinsClient } from '../../jenkins/client.js'
+import { JenkinsApiError } from '../../jenkins/client.js'
 import { UNKNOWN_WORKSPACE_ID, type TriggerRegistry } from '../../jenkins/registry.js'
-import { asJson, queueIdFromUrl, recordTriggered, resolveJobPath, textContent, type JenkinsToolsDeps } from '../shared.js'
+import {
+  SCHEDULE_POLL_DEFAULTS,
+  asJson,
+  buildScheduleMessage,
+  queueIdFromUrl,
+  recordTriggered,
+  resolveJobPath,
+  resolveSchedulePollOptions,
+  textContent,
+  waitForScheduling,
+  type JenkinsToolsDeps,
+} from '../shared.js'
 import { fakeExec } from './helpers.js'
 
 const JOBS = [
@@ -124,6 +136,131 @@ describe('recordTriggered（触发记录写入守卫）', () => {
       params: {},
     })
     expect(recordTrigger).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'custom-session' }))
+  })
+})
+
+describe('waitForScheduling（调度确认轮询）', () => {
+  function fakeClock() {
+    let t = 0
+    const sleeps: number[] = []
+    return {
+      sleeps,
+      now: () => t,
+      sleep: async (ms: number) => {
+        sleeps.push(ms)
+        t += ms
+      },
+    }
+  }
+  const queueItem = (over: Record<string, unknown> = {}) => ({
+    id: 42, task: { name: 'deploy', url: 'u' }, stuck: false, blocked: false, buildable: false, timestamp: 1, ...over,
+  }) as never
+
+  it('默认参数：首次 2 秒、间隔 2 秒、最多 30 次、60 秒上限、单次请求 5 秒', () => {
+    expect(SCHEDULE_POLL_DEFAULTS).toEqual({
+      intervalMs: 2_000, maxAttempts: 30, waitMs: 60_000, requestTimeoutMs: 5_000,
+    })
+    expect(resolveSchedulePollOptions()).toEqual({
+      intervalMs: 2_000, maxAttempts: 30, waitMs: 60_000, requestTimeoutMs: 5_000,
+    })
+    expect(resolveSchedulePollOptions({ intervalMs: 100, maxAttempts: 3, waitMs: 1000, requestTimeoutMs: 200 })).toEqual({
+      intervalMs: 100, maxAttempts: 3, waitMs: 1000, requestTimeoutMs: 200,
+    })
+  })
+
+  it('首次轮询在触发后 2 秒：确认 executable.number 立即返回，不继续轮询', async () => {
+    const clock = fakeClock()
+    const getQueueItem = vi.fn(async () => queueItem({ executable: { number: 7, url: 'u' } }))
+    const result = await waitForScheduling({ getQueueItem } as unknown as Pick<JenkinsClient, 'getQueueItem'>, 42, clock)
+    expect(result).toEqual({ status: 'running', buildNumber: 7 })
+    expect(clock.sleeps).toEqual([2_000])
+    expect(getQueueItem).toHaveBeenCalledTimes(1)
+    expect(getQueueItem).toHaveBeenCalledWith(42, 5_000)
+  })
+
+  it('排队中继续轮询，确认后立即返回（不耗完次数）', async () => {
+    const clock = fakeClock()
+    const getQueueItem = vi.fn()
+      .mockResolvedValueOnce(queueItem({ why: 'Waiting for next available executor' }))
+      .mockResolvedValueOnce(queueItem({ executable: { number: 9, url: 'u' } }))
+    const result = await waitForScheduling({ getQueueItem } as unknown as Pick<JenkinsClient, 'getQueueItem'>, 42, clock)
+    expect(result).toEqual({ status: 'running', buildNumber: 9 })
+    expect(clock.sleeps).toEqual([2_000, 2_000])
+    expect(getQueueItem).toHaveBeenCalledTimes(2)
+  })
+
+  it('始终无 executable → 到 60 秒上限返回 timeout 并保留最后 why', async () => {
+    const clock = fakeClock()
+    const getQueueItem = vi.fn(async () => queueItem({ why: 'Waiting for next available executor' }))
+    const result = await waitForScheduling({ getQueueItem } as unknown as Pick<JenkinsClient, 'getQueueItem'>, 42, clock)
+    expect(result).toEqual({ status: 'timeout', why: 'Waiting for next available executor' })
+    expect(clock.sleeps.reduce((a, b) => a + b, 0)).toBe(60_000)
+    expect(getQueueItem.mock.calls.length).toBeLessThanOrEqual(30)
+  })
+
+  it('404（队列项消失）→ not_scheduled 立即返回', async () => {
+    const clock = fakeClock()
+    const getQueueItem = vi.fn(async () => undefined)
+    const result = await waitForScheduling({ getQueueItem } as unknown as Pick<JenkinsClient, 'getQueueItem'>, 42, clock)
+    expect(result).toEqual({ status: 'not_scheduled' })
+    expect(clock.sleeps).toEqual([2_000])
+    expect(getQueueItem).toHaveBeenCalledTimes(1)
+  })
+
+  it('401/403 立即终止为 unknown（不空转）', async () => {
+    const clock = fakeClock()
+    const getQueueItem = vi.fn(async () => {
+      throw new JenkinsApiError('unauthorized', '认证失败：检查该连接 API Token；提示去设置卡片测试', 401)
+    })
+    const result = await waitForScheduling({ getQueueItem } as unknown as Pick<JenkinsClient, 'getQueueItem'>, 42, clock)
+    expect(result).toEqual({ status: 'unknown', cause: 'poll-error', error: '认证失败：检查该连接 API Token；提示去设置卡片测试' })
+    expect(getQueueItem).toHaveBeenCalledTimes(1)
+  })
+
+  it('5xx/网络错误在预算内重试，随后成功', async () => {
+    const clock = fakeClock()
+    const getQueueItem = vi.fn()
+      .mockRejectedValueOnce(new JenkinsApiError('server-error', 'Jenkins 服务器内部错误，稍后重试', 500))
+      .mockRejectedValueOnce(new JenkinsApiError('network', '无法连接：检查 URL/网络/防火墙'))
+      .mockResolvedValueOnce(queueItem({ executable: { number: 11, url: 'u' } }))
+    const result = await waitForScheduling({ getQueueItem } as unknown as Pick<JenkinsClient, 'getQueueItem'>, 42, clock)
+    expect(result).toEqual({ status: 'running', buildNumber: 11 })
+    expect(getQueueItem).toHaveBeenCalledTimes(3)
+  })
+
+  it('预算内持续失败 → unknown（保留错误原因）', async () => {
+    const clock = fakeClock()
+    const getQueueItem = vi.fn(async () => {
+      throw new JenkinsApiError('server-error', 'Jenkins 服务器内部错误，稍后重试', 500)
+    })
+    const result = await waitForScheduling({ getQueueItem } as unknown as Pick<JenkinsClient, 'getQueueItem'>, 42, clock)
+    expect(result).toEqual({ status: 'unknown', cause: 'poll-error', error: 'Jenkins 服务器内部错误，稍后重试' })
+    expect(clock.sleeps.reduce((a, b) => a + b, 0)).toBe(60_000)
+  })
+
+  it('无队列位置 → unknown(missing-queue)，不轮询', async () => {
+    const getQueueItem = vi.fn()
+    const result = await waitForScheduling({ getQueueItem } as unknown as Pick<JenkinsClient, 'getQueueItem'>, undefined)
+    expect(result).toEqual({ status: 'unknown', cause: 'missing-queue' })
+    expect(getQueueItem).not.toHaveBeenCalled()
+  })
+
+  it('buildScheduleMessage：各状态事实性文案', () => {
+    const base = { jobName: 'project/deploy', connection: 'prod', waitMs: 60_000 }
+    expect(buildScheduleMessage({ ...base, action: '触发', result: { status: 'running', buildNumber: 7 } }))
+      .toBe('已触发并确认进入执行：project/deploy #7（连接 prod）')
+    expect(buildScheduleMessage({ ...base, action: '重试', result: { status: 'running', buildNumber: 8 } }))
+      .toBe('已重试并确认进入执行：project/deploy #8（连接 prod）')
+    expect(buildScheduleMessage({ ...base, action: '触发', result: { status: 'timeout', why: 'Waiting' } }))
+      .toBe('已等待 60 秒，构建仍在排队：Waiting')
+    expect(buildScheduleMessage({ ...base, action: '触发', result: { status: 'timeout' } }))
+      .toBe('已等待 60 秒，构建仍在排队：Jenkins 未给出原因')
+    expect(buildScheduleMessage({ ...base, action: '触发', result: { status: 'not_scheduled' } }))
+      .toBe('队列项在执行前已消失，未进入执行（可能被取消或队列项失效）')
+    expect(buildScheduleMessage({ ...base, action: '触发', result: { status: 'unknown', cause: 'missing-queue' } }))
+      .toBe('触发请求已被接受，但响应未提供队列位置，无法确认调度结果')
+    expect(buildScheduleMessage({ ...base, action: '重试', result: { status: 'unknown', cause: 'poll-error', error: 'boom' } }))
+      .toBe('重试请求已被接受，但轮询队列状态失败：boom')
   })
 })
 

@@ -567,14 +567,17 @@ export class JenkinsClient {
   /**
    * queue_item：按 id 取队列项（含派发后的 `executable.number`）。
    * Jenkins 一旦派发构建，队列项就会离开 `/queue/api/json`（listQueue 查不到），
-   * 但 `/queue/item/<id>` 仍可查（带 executable），故这是排队记录解析 buildNumber 的可靠路径。
-   * 项已过期/不存在 → undefined（交由注册表兜底裁决）。
+   * 但 `/queue/item/<id>` 仍可查（带 executable），故这是解析 buildNumber 的可靠路径。
+   * 404（项已过期/被取消）→ undefined；其它错误照常映射抛出，供调度轮询区分「项不存在」与瞬时失败。
+   * timeoutMs 为单次请求超时（调度轮询按剩余预算传入）。
    */
-  async getQueueItem(queueId: number): Promise<QueueItem | undefined> {
+  async getQueueItem(queueId: number, timeoutMs?: number): Promise<QueueItem | undefined> {
     try {
-      return await this.get<QueueItem>(`/queue/item/${queueId}/api/json`, undefined, `queueItem:${queueId}`)
-    } catch {
-      return undefined
+      const config: AxiosRequestConfig | undefined = timeoutMs === undefined ? undefined : { timeout: timeoutMs }
+      return await this.get<QueueItem>(`/queue/item/${queueId}/api/json`, config, `queueItem:${queueId}`)
+    } catch (err) {
+      if (err instanceof JenkinsApiError && err.kind === 'not-found') return undefined
+      throw err
     }
   }
 

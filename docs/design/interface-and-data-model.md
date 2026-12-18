@@ -188,13 +188,13 @@ interface SettingsPayload {
 
 | 工具 | 入参 | 返回 |
 |---|---|---|
-| `jenkins_build_trigger` | `connection?`, `jobName`, `parameters?`, `delay?` | `{ jobName, displayName, connection, status: 'queued', queueId?, queueUrl? }`；不等待，触发即返回 |
+| `jenkins_build_trigger` | `connection?`, `jobName`, `parameters?`, `delay?` | `{ jobName, displayName, connection, status, buildNumber?, message }`；`status = running\|timeout\|not_scheduled\|unknown`；触发后轮询队列项至确认执行器分配（首轮 2 秒，间隔 2 秒，最多 30 次 / 60 秒），不等待构建完成；`buildNumber` 仅 `running` 返回；不暴露 `queueId`/`queueUrl` |
 | `jenkins_build_status` | `connection?`, `jobName`, `buildNumber?` | `BuildInfo`（缺省最新） |
 | `jenkins_build_info` | `connection?`, `jobName`, `buildNumber?` | `BuildInfo` 原始 JSON（含 `actions`/`changeSet`） |
 | `jenkins_build_log` | `connection?`, `jobName`, `buildNumber?`, `startLine?`, `limit?`, `tail?` | `LogOutput`；`tail`/`limit` 必带其一，超限追加分页提示 |
 | `jenkins_build_history` | `connection?`, `jobName`, `limit?`, `status?` | `BuildHistory`（`totalCount` 为状态过滤后总数） |
 | `jenkins_build_history_all` | `connection?`, `page?`, `pageSize?`, `perJobLimit?` | `AllBuildHistoryResult`（当前连接全部 Job，按构建时间倒序归并分页） |
-| `jenkins_build_retry` | `connection?`, `jobName` | `{ jobName, displayName, connection, status: 'queued', mode, queueId?, queueUrl? }`；不等待。`mode=rebuild\|parameters`，后者表示 `/rebuild` 不可用（未装 Rebuilder 插件），已按上次构建参数重新触发 |
+| `jenkins_build_retry` | `connection?`, `jobName` | `{ jobName, displayName, connection, status, buildNumber?, mode, message }`；等待语义与 `status` 取值同 `jenkins_build_trigger`，不暴露 `queueId`/`queueUrl`。`mode=rebuild\|parameters`，后者表示 `/rebuild` 不可用（未装 Rebuilder 插件），已按上次构建参数重新触发 |
 | `jenkins_build_cancel` | `connection?`, `jobName`, `buildNumber` | `{ ok, jobName, displayName, connection, buildNumber, message }` |
 | `jenkins_build_delete` | `connection?`, `jobName`, `buildNumber` | `{ ok, jobName, displayName, connection, buildNumber, message }` |
 | `jenkins_build_artifacts` | `connection?`, `jobName`, `buildNumber?` | `Artifact[]` |

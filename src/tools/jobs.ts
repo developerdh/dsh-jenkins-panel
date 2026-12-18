@@ -44,7 +44,7 @@ export function defineJobTools(deps: JenkinsToolsDeps): ToolDefinition[] {
 
     defineTool({
       name: 'jenkins_job_search',
-      description: '智能搜索 Jenkins 任务（中文/displayName/模糊；多候选返回 matches 数组，绝不自动选择）。返回 SearchJobsResult。',
+      description: '搜索 Jenkins 任务（支持中文/displayName/完整路径；多候选返回 matches 数组，绝不自动选择）。返回 SearchJobsResult。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         query: { type: 'string', description: '搜索词（支持中文/displayName/完整路径）', required: true },
@@ -74,7 +74,7 @@ export function defineJobTools(deps: JenkinsToolsDeps): ToolDefinition[] {
 
     defineTool({
       name: 'jenkins_job_info',
-      description: '获取Jenkins任务详情（JobInfo：color/buildable/lastBuild/builds 等；jobName 支持模糊解析）。',
+      description: '获取Jenkins任务详情（JobInfo：color/buildable/lastBuild/builds 等；jobName 支持模糊解析，多候选时停下询问、不自动选择）。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径', required: true },
@@ -89,7 +89,7 @@ export function defineJobTools(deps: JenkinsToolsDeps): ToolDefinition[] {
 
     defineTool({
       name: 'jenkins_job_params',
-      description: '获取Jenkins任务参数定义（ParameterDefinition[]，每次现拉最新，无持久缓存；jobName 支持模糊解析）。',
+      description: '获取Jenkins任务参数定义（ParameterDefinition[]，每次现拉最新；jobName 支持模糊解析，多候选时停下询问、不自动选择）。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径', required: true },

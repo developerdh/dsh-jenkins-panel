@@ -192,8 +192,17 @@ describe('§3 工具返回结构对拍（mock 客户端）', () => {
     const byName = new Map(defineBuildTools(bed.deps).map((t) => [t.name, t]))
 
     bed.client.triggerBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/42/' }))
+    bed.client.getQueueItem = vi.fn(async () => ({
+      id: 42, task: { name: 'deploy', url: 'u' }, stuck: false, blocked: false, buildable: false, timestamp: 1,
+      executable: { number: 88, url: 'u' },
+    }))
     const trigger = (await runTool(byName.get('jenkins_build_trigger')!, { jobName: 'deploy' })) as Record<string, unknown>
-    expect(trigger).toMatchObject({ jobName: 'project/deploy', displayName: '部署', connection: 'prod', status: 'queued', queueId: 42, queueUrl: 'https://jenkins.example.com/queue/item/42/' })
+    expect(trigger).toEqual({
+      jobName: 'project/deploy', displayName: '部署', connection: 'prod',
+      status: 'running', buildNumber: 88, message: expect.any(String),
+    })
+    expect(trigger).not.toHaveProperty('queueId')
+    expect(trigger).not.toHaveProperty('queueUrl')
 
     bed.client.getBuildStatus = vi.fn(async () => ({ number: 5, url: 'u', building: false, result: 'SUCCESS' as const }))
     const status = (await runTool(byName.get('jenkins_build_status')!, { jobName: 'deploy', buildNumber: 5 })) as Record<string, unknown>
@@ -217,8 +226,14 @@ describe('§3 工具返回结构对拍（mock 客户端）', () => {
     expect(historyAll).toMatchObject({ connection: 'prod', page: { page: 1, pageSize: 1, returned: 1 } })
     expect((historyAll.builds as Array<Record<string, unknown>>)[0]).toMatchObject({ jobFullName: 'project/deploy', number: 9 })
 
+    bed.client.retryBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/43/' }))
     const retry = (await runTool(byName.get('jenkins_build_retry')!, { jobName: 'deploy' })) as Record<string, unknown>
-    expect(retry).toMatchObject({ jobName: 'project/deploy', displayName: '部署', connection: 'prod', status: 'queued', mode: 'rebuild' })
+    expect(retry).toEqual({
+      jobName: 'project/deploy', displayName: '部署', connection: 'prod',
+      status: 'running', buildNumber: 88, mode: 'rebuild', message: expect.any(String),
+    })
+    expect(retry).not.toHaveProperty('queueId')
+    expect(retry).not.toHaveProperty('queueUrl')
 
     const cancel = (await runTool(byName.get('jenkins_build_cancel')!, { jobName: 'deploy', buildNumber: 5 })) as Record<string, unknown>
     expect(cancel).toMatchObject({ ok: true, jobName: 'project/deploy', displayName: '部署', connection: 'prod', buildNumber: 5 })
@@ -536,15 +551,26 @@ describe('偏差登记（对拍发现；不改权威文档，交回流决策）'
     expect(res.payload).toMatchObject({ ok: false, error: '缺少 sessionId' })
   })
 
-  it('D3（2026-09-01 闭环）：build_retry 同 trigger 取消 wait——恒不等待，mode 恒返回（/rebuild 无 Location 时无 queueId）', async () => {
+  it('D3（2026-12-18 更新）：build_retry 同 trigger 等待调度确认——无 Location 为 unknown，确认后返回 buildNumber 且不暴露 queueId', async () => {
     const bed = createBed()
     bed.client.getAllJobsRecursive = vi.fn(async () => [JOB])
     const byName = new Map(defineBuildTools(bed.deps).map((t) => [t.name, t]))
-    const empty = await runTool(byName.get('jenkins_build_retry')!, { jobName: 'deploy' })
-    expect(empty).toMatchObject({ jobName: 'project/deploy', displayName: '部署', connection: 'prod', status: 'queued', mode: 'rebuild' })
+    const empty = await runTool(byName.get('jenkins_build_retry')!, { jobName: 'deploy' }) as Record<string, unknown>
+    expect(empty).toEqual({
+      jobName: 'project/deploy', displayName: '部署', connection: 'prod',
+      status: 'unknown', mode: 'rebuild', message: expect.any(String),
+    })
     bed.client.retryBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/9/' }))
+    bed.client.getQueueItem = vi.fn(async () => ({
+      id: 9, task: { name: 'deploy', url: 'u' }, stuck: false, blocked: false, buildable: false, timestamp: 1,
+      executable: { number: 91, url: 'u' },
+    }))
     const withQueue = await runTool(byName.get('jenkins_build_retry')!, { jobName: 'deploy' }) as Record<string, unknown>
-    expect(withQueue).toMatchObject({ queueId: 9, status: 'queued', mode: 'rebuild' })
+    expect(withQueue).toEqual({
+      jobName: 'project/deploy', displayName: '部署', connection: 'prod',
+      status: 'running', buildNumber: 91, mode: 'rebuild', message: expect.any(String),
+    })
+    expect(withQueue).not.toHaveProperty('queueId')
   })
 
   it('D4（既有登记）：QueueItem.executable 为 Jenkins 原始字段补入（接口文档 §2.4 未列），已登记变更记录待回流', () => {
