@@ -42,7 +42,7 @@ export function defineOpsTools(deps: JenkinsToolsDeps): ToolDefinition[] {
   return [
     defineTool({
       name: 'jenkins_queue_list',
-      description: '列出当前排队中的Jenkins构建项（QueueItem[]：id/task/why/stuck/blocked/buildable 等）。',
+      description: '列出当前排队中的Jenkins构建项（QueueItem[]：id/task/why/stuck/blocked/buildable 等）。返回的 id 可用于 jenkins_queue_cancel。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
       },
@@ -55,7 +55,7 @@ export function defineOpsTools(deps: JenkinsToolsDeps): ToolDefinition[] {
 
     defineTool({
       name: 'jenkins_queue_cancel',
-      description: '取消排队中的Jenkins构建项。返回操作结果。',
+      description: '取消排队中的Jenkins构建项（queueId 需先用 jenkins_queue_list 获取）。返回 { ok, message }。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         queueId: { type: 'integer', description: '排队项 ID（queue.list 的 id）', required: true },
@@ -85,7 +85,7 @@ export function defineOpsTools(deps: JenkinsToolsDeps): ToolDefinition[] {
 
     defineTool({
       name: 'jenkins_workspace_cleanup',
-      description: '清空Jenkins任务工作空间（**dry-run 默认 true 只预览**，确认后 dryRun=false 执行；days 参数暂不生效，见变更记录）。返回预览/结果。',
+      description: '清空Jenkins任务工作空间（**dry-run 默认 true 只预览**，确认后 dryRun=false 执行；days 参数暂不生效）。返回预览或执行结果。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径', required: true },
@@ -143,7 +143,7 @@ export function defineOpsTools(deps: JenkinsToolsDeps): ToolDefinition[] {
 
     defineTool({
       name: 'jenkins_view_jobs',
-      description: '取指定视图内的Jenkins任务列表（JobReference[]）。',
+      description: '取指定视图内的Jenkins任务列表（JobReference[]）；viewName 来自 jenkins_view_list。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         viewName: { type: 'string', description: '视图名', required: true },
@@ -158,7 +158,7 @@ export function defineOpsTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_connection_list',
       description:
-        '列出当前已配置的全部 Jenkins 连接（name/url/isDefault/hasToken；url 为端点地址，名称模糊时可用它判别是哪个环境；不含任何凭据）。**无 connection 参数**——它枚举全部连接、不属于单连接作用域；返回的 name 可直接作为其它 jenkins_* 工具的 connection 参数（缺省走默认连接）。',
+        '列出当前已配置的全部 Jenkins 连接（name/url/isDefault/hasToken；不含任何凭据）。**无 connection 参数**——枚举全部连接；返回的 name 可作为其它 jenkins_* 工具的 connection 参数（缺省走默认连接）；url 用于名称模糊时判别环境。',
       parameters: {},
       output: { schema: { type: 'json', description: 'ConnectionSummary[]（含 url）' }, render: (_args, value) => textContent(value) },
       async execute() {
@@ -184,7 +184,7 @@ export function defineOpsTools(deps: JenkinsToolsDeps): ToolDefinition[] {
 
     defineTool({
       name: 'jenkins_connection_test',
-      description: '测试 Jenkins 连接（轻量 API 请求，返回延迟；不落配置、不泄漏凭据文本）。成功与失败均回显解析后的连接名与端点；未知连接不伪造端点。',
+      description: '测试 Jenkins 连接（轻量请求，返回延迟）。成功返回 { ok: true, connection, url, message, latencyMs }，失败返回 { ok: false, message }（已知连接回显 connection 与 url）。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
       },

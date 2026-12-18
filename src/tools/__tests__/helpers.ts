@@ -88,6 +88,8 @@ export function createBed(overrides?: Partial<JenkinsToolsDeps>): ToolTestBed {
     getClient,
     listConnections,
     triggerRegistry: { recordTrigger } as unknown as TriggerRegistry,
+    // 单测跳过真实轮询等待（轮询节奏由 shared.test 直测 waitForScheduling）；按需可覆盖
+    schedulePoll: { sleep: async () => {} },
     ...overrides,
   }
   return { deps, client, getClient, listConnections, recordTrigger }

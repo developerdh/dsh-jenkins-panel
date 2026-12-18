@@ -12,7 +12,7 @@ import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 // 0.1.5 起 dsh-tools 不再 re-export JsonValue（影响报告 §4.5），类型源改 dsh-util-values
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 
-import type { JenkinsClient } from '../jenkins/client.js'
+import { JenkinsApiError, type JenkinsClient } from '../jenkins/client.js'
 import type { JobCache } from '../jenkins/job-cache.js'
 import { resolveJob } from '../jenkins/resolver.js'
 import type { ConnectionRegistry, ConnectionSummary } from '../jenkins/connection.js'
@@ -39,6 +39,8 @@ export interface JenkinsToolsDeps {
   sessionIdOf?: (exec: ToolRunContext) => string | undefined
   /** 会话 → 工作区 { id, name }（最佳努力；拿不到/抛错 → 归 sentinel UNKNOWN_WORKSPACE_ID） */
   workspaceOf?: (sessionId: string) => Promise<{ id: string; name: string } | undefined>
+  /** 调度轮询参数（缺省 SCHEDULE_POLL_DEFAULTS；接线层可注入，预留未来配置化） */
+  schedulePoll?: SchedulePollOptions
 }
 
 /** 文本内容块（output.render 用；ContentBlock 文本形态，无需显式类型导入） */
@@ -128,6 +130,138 @@ export function queueIdFromUrl(queueUrl?: string): number | undefined {
   if (!queueUrl) return undefined
   const match = /\/queue\/item\/(\d+)\/?/.exec(queueUrl)
   return match ? Number(match[1]) : undefined
+}
+
+/* ── 调度确认轮询（触发/重试共用） ───────────────────────────────── */
+
+/** 调度轮询默认参数：首次 2 秒、间隔 2 秒、最多 30 次、最长 60 秒、单次请求超时 5 秒 */
+export const SCHEDULE_POLL_DEFAULTS = {
+  intervalMs: 2_000,
+  maxAttempts: 30,
+  waitMs: 60_000,
+  requestTimeoutMs: 5_000,
+} as const
+
+/** 触发/重试的调度状态（工具返回 status 枚举） */
+export type ScheduleStatus = 'running' | 'timeout' | 'not_scheduled' | 'unknown'
+
+export interface SchedulePollOptions {
+  intervalMs?: number
+  maxAttempts?: number
+  waitMs?: number
+  requestTimeoutMs?: number
+  /** 睡眠实现（测试/接线注入；缺省 setTimeout） */
+  sleep?: (ms: number) => Promise<void>
+  /** 时钟（测试注入；缺省 Date.now） */
+  now?: () => number
+}
+
+export interface ResolvedSchedulePollOptions {
+  intervalMs: number
+  maxAttempts: number
+  waitMs: number
+  requestTimeoutMs: number
+}
+
+/** 合并默认值并做下限保护（参数集中一处，工具不暴露） */
+export function resolveSchedulePollOptions(options?: SchedulePollOptions): ResolvedSchedulePollOptions {
+  const pick = (value: number | undefined, fallback: number): number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback
+  return {
+    intervalMs: pick(options?.intervalMs, SCHEDULE_POLL_DEFAULTS.intervalMs),
+    maxAttempts: Math.max(1, pick(options?.maxAttempts, SCHEDULE_POLL_DEFAULTS.maxAttempts)),
+    waitMs: Math.max(1, pick(options?.waitMs, SCHEDULE_POLL_DEFAULTS.waitMs)),
+    requestTimeoutMs: Math.max(1, pick(options?.requestTimeoutMs, SCHEDULE_POLL_DEFAULTS.requestTimeoutMs)),
+  }
+}
+
+/** 轮询结果（timeout 可带最后观察到的排队原因；unknown 区分缺队列位置与查询失败） */
+export type SchedulePollResult =
+  | { status: 'running'; buildNumber: number }
+  | { status: 'timeout'; why?: string }
+  | { status: 'not_scheduled' }
+  | { status: 'unknown'; cause: 'missing-queue' | 'poll-error'; error?: string }
+
+/**
+ * 轮询 `/queue/item/<id>` 直到确认执行器分配（`executable.number` 出现）。
+ * 首次轮询在触发后 intervalMs；之后每 intervalMs 一次，最多 maxAttempts 次，
+ * 总等待不超过 waitMs（含单次请求耗时）；单次请求超时取 min(requestTimeoutMs, 剩余预算)。
+ * 观测到 executable、404 或鉴权错误立即返回，不消耗剩余预算。不等待构建完成。
+ */
+export async function waitForScheduling(
+  client: Pick<JenkinsClient, 'getQueueItem'>,
+  queueId: number | undefined,
+  options?: SchedulePollOptions,
+): Promise<SchedulePollResult> {
+  if (queueId === undefined) return { status: 'unknown', cause: 'missing-queue' }
+  const { intervalMs, maxAttempts, waitMs, requestTimeoutMs } = resolveSchedulePollOptions(options)
+  const sleepFn = options?.sleep ?? sleep
+  const now = options?.now ?? Date.now
+  const startedAt = now()
+  let lastWhy: string | undefined
+  let lastOutcome: 'queued' | 'error' | undefined
+  let lastError: string | undefined
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const budgetBeforeSleep = waitMs - (now() - startedAt)
+    if (budgetBeforeSleep <= 0) break
+    await sleepFn(Math.min(intervalMs, budgetBeforeSleep))
+    const elapsed = now() - startedAt
+    if (elapsed >= waitMs) break // 等待预算耗尽：不再发起请求
+    const timeoutMs = Math.max(1, Math.min(requestTimeoutMs, waitMs - elapsed))
+    let item
+    try {
+      item = await client.getQueueItem(queueId, timeoutMs)
+    } catch (err) {
+      lastOutcome = 'error'
+      lastError = err instanceof Error ? err.message : String(err)
+      // 鉴权失败重试无意义，立即终止
+      if (err instanceof JenkinsApiError && (err.kind === 'unauthorized' || err.kind === 'forbidden')) {
+        return { status: 'unknown', cause: 'poll-error', error: lastError }
+      }
+      continue
+    }
+    if (item === undefined) return { status: 'not_scheduled' }
+    const buildNumber = item.executable?.number
+    if (typeof buildNumber === 'number' && Number.isInteger(buildNumber)) {
+      return { status: 'running', buildNumber }
+    }
+    lastOutcome = 'queued'
+    lastWhy = typeof item.why === 'string' && item.why.length > 0 ? item.why : undefined
+  }
+
+  if (lastOutcome === 'queued') {
+    return lastWhy === undefined ? { status: 'timeout' } : { status: 'timeout', why: lastWhy }
+  }
+  return { status: 'unknown', cause: 'poll-error', error: lastError ?? '轮询队列状态未取得有效响应' }
+}
+
+export interface ScheduleMessageInput {
+  action: '触发' | '重试'
+  jobName: string
+  connection: string
+  waitMs: number
+  result: SchedulePollResult
+}
+
+/** 各状态的事实性 message（行为引导在工具说明中，不进结果） */
+export function buildScheduleMessage(input: ScheduleMessageInput): string {
+  const { action, jobName, connection, waitMs, result } = input
+  if (result.status === 'running') {
+    const done = action === '触发' ? '已触发并确认进入执行' : '已重试并确认进入执行'
+    return `${done}：${jobName} #${result.buildNumber}（连接 ${connection}）`
+  }
+  if (result.status === 'timeout') {
+    const seconds = Math.max(1, Math.round(waitMs / 1000))
+    return `已等待 ${seconds} 秒，构建仍在排队：${result.why ?? 'Jenkins 未给出原因'}`
+  }
+  if (result.status === 'not_scheduled') {
+    return '队列项在执行前已消失，未进入执行（可能被取消或队列项失效）'
+  }
+  if (result.cause === 'missing-queue') {
+    return `${action}请求已被接受，但响应未提供队列位置，无法确认调度结果`
+  }
+  return `${action}请求已被接受，但轮询队列状态失败：${result.error ?? '未知错误'}`
 }
 
 export { sleep }
