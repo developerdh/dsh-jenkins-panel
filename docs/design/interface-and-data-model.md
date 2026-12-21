@@ -188,15 +188,15 @@ interface SettingsPayload {
 
 | 工具 | 入参 | 返回 |
 |---|---|---|
-| `jenkins_build_trigger` | `connection?`, `jobName`, `parameters?`, `delay?` | `{ jobName, displayName, connection, status, buildNumber?, message }`；`status = running\|timeout\|not_scheduled\|unknown`；触发后轮询队列项至确认执行器分配（首轮 2 秒，间隔 2 秒，最多 30 次 / 60 秒），不等待构建完成；`buildNumber` 仅 `running` 返回；不暴露 `queueId`/`queueUrl` |
+| `jenkins_build_trigger` | `connection?`, `jobName`, `parameters?`, `delay?` | `{ jobName?, connection, status, buildNumber?, candidates?, message }`；`status = running\|timeout\|not_scheduled\|unknown\|not_found\|ambiguous`；`jobName` 仅解析成功后返回；`buildNumber` 仅 `running` 返回；`candidates`（`JobMatchInfo[]`，最多 10 条）仅 `ambiguous` 返回；解析失败（`not_found`/`ambiguous`）不触发、不写记录；触发后轮询队列项至确认执行器分配（首轮 2 秒，间隔 2 秒，最多 30 次 / 60 秒），不等待构建完成；不暴露 `queueId`/`queueUrl` |
 | `jenkins_build_status` | `connection?`, `jobName`, `buildNumber?` | `BuildInfo`（缺省最新） |
 | `jenkins_build_info` | `connection?`, `jobName`, `buildNumber?` | `BuildInfo` 原始 JSON（含 `actions`/`changeSet`） |
 | `jenkins_build_log` | `connection?`, `jobName`, `buildNumber?`, `startLine?`, `limit?`, `tail?` | `LogOutput`；`tail`/`limit` 必带其一，超限追加分页提示 |
 | `jenkins_build_history` | `connection?`, `jobName`, `limit?`, `status?` | `BuildHistory`（`totalCount` 为状态过滤后总数） |
 | `jenkins_build_history_all` | `connection?`, `page?`, `pageSize?`, `perJobLimit?` | `AllBuildHistoryResult`（当前连接全部 Job，按构建时间倒序归并分页） |
-| `jenkins_build_retry` | `connection?`, `jobName` | `{ jobName, displayName, connection, status, buildNumber?, mode, message }`；等待语义与 `status` 取值同 `jenkins_build_trigger`，不暴露 `queueId`/`queueUrl`。`mode=rebuild\|parameters`，后者表示 `/rebuild` 不可用（未装 Rebuilder 插件），已按上次构建参数重新触发 |
-| `jenkins_build_cancel` | `connection?`, `jobName`, `buildNumber` | `{ ok, jobName, displayName, connection, buildNumber, message }` |
-| `jenkins_build_delete` | `connection?`, `jobName`, `buildNumber` | `{ ok, jobName, displayName, connection, buildNumber, message }` |
+| `jenkins_build_retry` | `connection?`, `jobName` | `{ jobName?, connection, status, buildNumber?, candidates?, mode, message }`；等待语义、`status` 取值、解析失败结果与字段出现条件同 `jenkins_build_trigger`，不暴露 `queueId`/`queueUrl`；`mode` 恒返回（解析失败时取 `rebuild`）：`rebuild` 表示经重建入口触发，`parameters` 表示 `/rebuild` 不可用（未装 Rebuilder 插件）时按上次构建参数重新触发 |
+| `jenkins_build_cancel` | `connection?`, `jobName`, `buildNumber` | `{ status, jobName, connection, buildNumber, result?, message }`；`status = canceled\|finished\|timeout\|unknown`；停止请求提交后轮询构建状态（与触发同一节奏：首轮 2 秒，间隔 2 秒，最多 30 次 / 60 秒）；`result` 仅 `finished` 返回 |
+| `jenkins_build_delete` | `connection?`, `jobName`, `buildNumber` | `{ ok, jobName, connection, buildNumber, message }` |
 | `jenkins_build_artifacts` | `connection?`, `jobName`, `buildNumber?` | `Artifact[]` |
 
 ### 队列 / 工作空间 / 结构 / 连接
@@ -206,7 +206,7 @@ interface SettingsPayload {
 | `jenkins_queue_list` | `connection?` | `QueueItem[]` |
 | `jenkins_queue_cancel` | `connection?`, `queueId` | `{ ok, message }` |
 | `jenkins_workspace_info` | `connection?`, `jobName` | `WorkspaceInfo` |
-| `jenkins_workspace_cleanup` | `connection?`, `jobName`, `days?`, `dryRun?`（默认 true） | `{ dryRun: true, jobName, displayName, connection, info }` 或 `{ dryRun: false, ok, jobName, displayName, connection, message }`；`days` 当前不生效 |
+| `jenkins_workspace_cleanup` | `connection?`, `jobName`, `days?`, `dryRun?`（默认 true） | `{ dryRun: true, jobName, connection, info }` 或 `{ dryRun: false, ok, jobName, connection, message }`；`days` 当前不生效 |
 | `jenkins_folder_list` | `connection?`, `folder?`, `depth?`（默认 1） | `FolderTreeNode[]`；folder 节点带 `children` |
 | `jenkins_view_list` | `connection?` | `ViewInfo[]` |
 | `jenkins_view_jobs` | `connection?`, `viewName` | `JobReference[]` |

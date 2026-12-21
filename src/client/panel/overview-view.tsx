@@ -7,7 +7,7 @@
  *   已加载记录（分页数据，标注说明）；
  * - 记录行：状态点 + displayName + job 路径 + #号/排队中 + 连接 tag + 时间/状态文案；
  * 点击 → 构建详情（BuildDetailEntry 直接映射，status 同口径 deriveState 兜底）；
- * - 刷新联动：`visible` 门控轮询（15s 重拉当前视图）+ 手动刷新（面板头部按钮经
+ * - 刷新联动：`visible` 门控轮询（15s 重拉当前视图）+ 面板打开时立即拉取一次 + 手动刷新（面板头部按钮经
  *   refreshToken 传入 + 视图内刷新按钮）+ 打开构建详情强制刷新（onOpenBuild 后 reload）；
  * - 删除（可选实现并记录）：行尾删除单条 / 工具条清空本会话（triggered.delete）；
  *
@@ -37,7 +37,7 @@ export interface OverviewViewProps {
 
 /** 默认每页条数 / 加载更多步长 */
 export const OVERVIEW_PAGE_SIZE = 50
-/** visible 门控轮询间隔（host registry.pollIntervalMs 默认 15s，客户端联动刷新） */
+/** visible 门控轮询间隔（与 host registry.pollIntervalMs 默认 15s 对齐） */
 export const OVERVIEW_POLL_INTERVAL_MS = 15_000
 
 const STATUS_TEXT: Record<TriggerStatus, string> = {
@@ -209,8 +209,9 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
       ...buildListQuery(filter, limit),
     })
 
-  // 主加载：filter/limit/workspace/connection/refreshToken/reloadTick 变化时重拉当前页
+  // 主加载：面板打开时立即拉一次；filter/limit/workspace/connection/refreshToken/reloadTick 变化时重拉当前页
   useEffect(() => {
+    if (!visible) return
     if (workspace === 'current' && !sessionId) return
     let cancelled = false
     setError(null)
@@ -224,7 +225,7 @@ export function OverviewView({ sessionId, visible, refreshToken, onOpenBuild }: 
     return () => {
       cancelled = true
     }
-  }, [sessionId, filter, limit, workspace, connection, refreshToken, reloadTick])
+  }, [visible, sessionId, filter, limit, workspace, connection, refreshToken, reloadTick])
 
   // visible 门控轮询：面板打开期间按 pollInterval 重拉（host 注册表状态在后台更新）
   useEffect(() => {

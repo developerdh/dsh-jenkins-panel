@@ -527,6 +527,51 @@ describe('失败自动分析钩子（onBuildFailed / rawResult / analysis）', (
   })
 })
 
+describe('工具侧记录更新（提前写入后的确认/终态同步/删除）', () => {
+  it('markScheduled：queued→running 并补 buildNumber；不覆盖已有 buildNumber、不回退终态', async () => {
+    const registry = await createTriggerRegistry(makeOptions())
+    const rec = await registry.recordTrigger(recordInput({ queueId: 42 }))
+    await registry.markScheduled(rec.id, 7)
+
+    const persisted = await diskRecords()
+    expect(persisted[0]).toMatchObject({ status: 'running', buildNumber: 7 })
+
+    // 已推进到终态后再次 markScheduled 不得回退状态/覆盖构建号
+    await registry.syncBuildOutcome({ connection: 'prod', jobName: 'deploy', buildNumber: 7, result: 'SUCCESS' })
+    await registry.markScheduled(rec.id, 99)
+    expect(registry.all[0]).toMatchObject({ status: 'ok', buildNumber: 7, rawResult: 'SUCCESS' })
+  })
+
+  it('syncBuildOutcome：按身份映射状态/rawResult，匹配失败返回 0，fail 流转触发失败分析', async () => {
+    const onBuildFailed = vi.fn(async () => {})
+    const registry = await createTriggerRegistry(makeOptions({ onBuildFailed }))
+    const rec = await registry.recordTrigger(recordInput({ buildNumber: 12 }))
+
+    expect(await registry.syncBuildOutcome({ connection: 'prod', jobName: 'deploy', buildNumber: 99, result: 'FAILURE' })).toBe(0)
+    expect(onBuildFailed).not.toHaveBeenCalled()
+
+    expect(await registry.syncBuildOutcome({ connection: 'prod', jobName: 'deploy', buildNumber: 12, result: 'FAILURE' })).toBe(1)
+    expect(registry.all.find((r) => r.id === rec.id)).toMatchObject({ status: 'fail', rawResult: 'FAILURE' })
+    expect(onBuildFailed).toHaveBeenCalledTimes(1)
+
+    // 已是 fail 再次同步：不重复回调
+    await registry.syncBuildOutcome({ connection: 'prod', jobName: 'deploy', buildNumber: 12, result: 'FAILURE' })
+    expect(onBuildFailed).toHaveBeenCalledTimes(1)
+  })
+
+  it('removeByBuild：按连接+任务+构建号移除记录并落盘，其它记录保留', async () => {
+    const registry = await createTriggerRegistry(makeOptions())
+    const target = await registry.recordTrigger(recordInput({ buildNumber: 12 }))
+    const other = await registry.recordTrigger(recordInput({ buildNumber: 13 }))
+
+    expect(await registry.removeByBuild('prod', 'deploy', 12)).toBe(1)
+    const persisted = await diskRecords()
+    expect(persisted.map((r) => r.id)).toEqual([other.id])
+    expect(persisted.some((r) => r.id === target.id)).toBe(false)
+    expect(await registry.removeByBuild('prod', 'deploy', 12)).toBe(0)
+  })
+})
+
 // 旧记录 workspaceId 回填的相关用例已随该功能移除（2026-09-11，用户决策）：
 // 原实现在 load() 里跑一次，而那一刻 ctx.sessions 必为空、解析必失败且无重试点，属"看似在
 // 兜底"的死代码；存量缺字段记录是一次性历史数据（workspaceId 引入于 2026-08-31 之后不再产生），

@@ -56,7 +56,8 @@ describe('jenkins_workspace_info / workspace_cleanup', () => {
     expect(bed.client.getWorkspaceInfo).toHaveBeenCalled()
     expect(bed.client.wipeWorkspace).not.toHaveBeenCalled()
     expect(value.dryRun).toBe(true)
-    expect(value).toMatchObject({ jobName: 'project/deploy', displayName: '部署', connection: 'prod' })
+    expect(value).toMatchObject({ jobName: 'project/deploy', connection: 'prod' })
+    expect(value).not.toHaveProperty('displayName')
     expect(value.info).toBeDefined()
   })
 
@@ -67,7 +68,8 @@ describe('jenkins_workspace_info / workspace_cleanup', () => {
     expect(bed.client.wipeWorkspace).toHaveBeenCalledWith('project/deploy')
     expect(value.dryRun).toBe(false)
     expect(value.ok).toBe(true)
-    expect(value).toMatchObject({ jobName: 'project/deploy', displayName: '部署', connection: 'prod' })
+    expect(value).toMatchObject({ jobName: 'project/deploy', connection: 'prod' })
+    expect(value).not.toHaveProperty('displayName')
   })
 
   it('accepts days param (暂不生效，不报错)', async () => {
@@ -210,5 +212,14 @@ describe('缺口补齐', () => {
     bed.client.getAllJobsRecursive = vi.fn(async () => JOB)
     const value = await runTool(byName.get('jenkins_workspace_cleanup')!, { jobName: 'deploy', dryRun: false }) as { message: string }
     expect(value.message).toContain('已清空工作空间')
+  })
+})
+
+describe('工具说明', () => {
+  it('jenkins_connection_list 说明按约定精简', () => {
+    const { byName } = tools()
+    expect(byName.get('jenkins_connection_list')!.description).toBe(
+      '列出当前已配置的全部 Jenkins 连接。返回结果中，name 为其他工具需要的 connection 参数；url 可用于名称模糊时判别环境。仅在明确需要查询连接信息时调用，触发构建时默认不需要调用。',
+    )
   })
 })

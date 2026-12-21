@@ -112,6 +112,23 @@ describe('§3 工具入参 schema 对拍（24 个）', () => {
     expect(names).toHaveLength(24)
   })
 
+  it('解析类工具 jobName 参数说明统一解析失败提示；trigger/retry 保持简短', () => {
+    const tools = allTools()
+    const resolving = [
+      'jenkins_build_status', 'jenkins_build_info', 'jenkins_build_log', 'jenkins_build_history',
+      'jenkins_build_cancel', 'jenkins_build_delete', 'jenkins_build_artifacts',
+      'jenkins_workspace_info', 'jenkins_workspace_cleanup', 'jenkins_job_info', 'jenkins_job_params',
+    ]
+    for (const name of resolving) {
+      const props = compiled(tools.get(name)!).properties as Record<string, { description?: string }>
+      expect(props.jobName.description, name).toBe('任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）')
+    }
+    for (const name of ['jenkins_build_trigger', 'jenkins_build_retry']) {
+      const props = compiled(tools.get(name)!).properties as Record<string, { description?: string }>
+      expect(props.jobName.description, name).toBe('任务名或路径')
+    }
+  })
+
   it.each(Object.entries(TOOL_PARAMS))('%s 入参逐项断言（required/optional/connection）', (name, spec) => {
     const tool = allTools().get(name)
     expect(tool, `工具 ${name} 应存在`).toBeDefined()
@@ -198,7 +215,7 @@ describe('§3 工具返回结构对拍（mock 客户端）', () => {
     }))
     const trigger = (await runTool(byName.get('jenkins_build_trigger')!, { jobName: 'deploy' })) as Record<string, unknown>
     expect(trigger).toEqual({
-      jobName: 'project/deploy', displayName: '部署', connection: 'prod',
+      jobName: 'project/deploy', connection: 'prod',
       status: 'running', buildNumber: 88, message: expect.any(String),
     })
     expect(trigger).not.toHaveProperty('queueId')
@@ -229,21 +246,51 @@ describe('§3 工具返回结构对拍（mock 客户端）', () => {
     bed.client.retryBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/43/' }))
     const retry = (await runTool(byName.get('jenkins_build_retry')!, { jobName: 'deploy' })) as Record<string, unknown>
     expect(retry).toEqual({
-      jobName: 'project/deploy', displayName: '部署', connection: 'prod',
+      jobName: 'project/deploy', connection: 'prod',
       status: 'running', buildNumber: 88, mode: 'rebuild', message: expect.any(String),
     })
     expect(retry).not.toHaveProperty('queueId')
     expect(retry).not.toHaveProperty('queueUrl')
 
+    bed.client.getBuildStatus = vi.fn(async () => ({ number: 5, url: 'u', building: false, result: 'ABORTED' as const }))
     const cancel = (await runTool(byName.get('jenkins_build_cancel')!, { jobName: 'deploy', buildNumber: 5 })) as Record<string, unknown>
-    expect(cancel).toMatchObject({ ok: true, jobName: 'project/deploy', displayName: '部署', connection: 'prod', buildNumber: 5 })
+    expect(cancel).toEqual({
+      status: 'canceled', jobName: 'project/deploy', connection: 'prod', buildNumber: 5, message: expect.any(String),
+    })
+    expect(cancel).not.toHaveProperty('ok')
+    expect(cancel).not.toHaveProperty('displayName')
 
     const del = (await runTool(byName.get('jenkins_build_delete')!, { jobName: 'deploy', buildNumber: 5 })) as Record<string, unknown>
-    expect(del).toMatchObject({ ok: true, jobName: 'project/deploy', displayName: '部署', connection: 'prod', buildNumber: 5 })
+    expect(del).toMatchObject({ ok: true, jobName: 'project/deploy', connection: 'prod', buildNumber: 5 })
+    expect(del).not.toHaveProperty('displayName')
 
     bed.client.getBuildArtifacts = vi.fn(async () => [{ displayPath: 'a.jar', fileName: 'a.jar', relativePath: 'target/a.jar' }])
     const artifacts = (await runTool(byName.get('jenkins_build_artifacts')!, { jobName: 'deploy' })) as Array<Record<string, unknown>>
     expect(artifacts[0]).toMatchObject({ displayPath: 'a.jar', fileName: 'a.jar', relativePath: 'target/a.jar' })
+  })
+
+  it('build 解析失败正常返回：ambiguous 带 candidates、not_found 不触发不改记录', async () => {
+    const bed = createBed()
+    const jobs = [JOB, { ...JOB, fullName: 'release/deploy', url: 'u2' }]
+    bed.client.getAllJobsRecursive = vi.fn(async () => jobs)
+    const triggerBuild = vi.fn(async () => ({}))
+    bed.client.triggerBuild = triggerBuild
+    const byName = new Map(defineBuildTools(bed.deps).map((t) => [t.name, t]))
+
+    const ambiguous = (await runTool(byName.get('jenkins_build_trigger')!, { jobName: 'deploy' })) as Record<string, unknown>
+    expect(ambiguous).toMatchObject({ connection: 'prod', status: 'ambiguous' })
+    expect(ambiguous.candidates).toHaveLength(2)
+    expect(ambiguous).not.toHaveProperty('jobName')
+    expect(ambiguous).not.toHaveProperty('displayName')
+
+    const notFound = (await runTool(byName.get('jenkins_build_trigger')!, { jobName: 'missing-job' })) as Record<string, unknown>
+    expect(notFound).toEqual({
+      connection: 'prod',
+      status: 'not_found',
+      message: '未找到任务 "missing-job"，请核对名称或完整路径',
+    })
+    expect(triggerBuild).not.toHaveBeenCalled()
+    expect(bed.recordTrigger).not.toHaveBeenCalled()
   })
 
   it('ops 9 个：queue.list→QueueItem[] / queue.cancel→{ok,message} / workspace.info→WorkspaceInfo / workspace.cleanup→身份+预览/结果 / folder.list→FolderTreeNode[] / view.list→ViewInfo[] / view.jobs→JobReference[] / connection_test→连接身份+延迟 / connection_list→ConnectionSummary[]', async () => {
@@ -263,9 +310,11 @@ describe('§3 工具返回结构对拍（mock 客户端）', () => {
     expect(ws).toMatchObject({ jobName: 'project/deploy', buildable: true })
 
     const preview = (await runTool(byName.get('jenkins_workspace_cleanup')!, { jobName: 'deploy' })) as Record<string, unknown>
-    expect(preview).toMatchObject({ dryRun: true, jobName: 'project/deploy', displayName: '部署', connection: 'prod', info: expect.anything() })
+    expect(preview).toMatchObject({ dryRun: true, jobName: 'project/deploy', connection: 'prod', info: expect.anything() })
+    expect(preview).not.toHaveProperty('displayName')
     const wipe = (await runTool(byName.get('jenkins_workspace_cleanup')!, { jobName: 'deploy', dryRun: false })) as Record<string, unknown>
-    expect(wipe).toMatchObject({ dryRun: false, ok: true, jobName: 'project/deploy', displayName: '部署', connection: 'prod', message: expect.stringContaining('已清空') })
+    expect(wipe).toMatchObject({ dryRun: false, ok: true, jobName: 'project/deploy', connection: 'prod', message: expect.stringContaining('已清空') })
+    expect(wipe).not.toHaveProperty('displayName')
 
     bed.client.getFolderChildren = vi.fn(async () => [{ name: 'deploy', fullName: 'project/deploy', type: 'job' as const, url: 'u' }])
     const tree = (await runTool(byName.get('jenkins_folder_list')!, {})) as Array<Record<string, unknown>>
@@ -323,12 +372,19 @@ describe('§3 红线：多候选自选行为必须 fail', () => {
     expect(res.candidates).toHaveLength(2)
   })
 
-  it('jenkins_build_trigger：多候选抛错且不触发、不写注册表（绝不选第一个）', async () => {
+  it('jenkins_build_trigger：多候选正常返回 ambiguous + candidates，且不触发、不写注册表（绝不选第一个）', async () => {
     const bed = createBed()
     bed.client.getAllJobsRecursive = vi.fn(async () => AMBIGUOUS)
     bed.client.getJobParams = vi.fn(async () => [])
     const byName = new Map(defineBuildTools(bed.deps).map((t) => [t.name, t]))
-    await expect(runTool(byName.get('jenkins_build_trigger')!, { jobName: '订单部署' })).rejects.toThrow(/绝不自动选择/)
+    const res = (await runTool(byName.get('jenkins_build_trigger')!, { jobName: '订单部署' })) as {
+      status: string
+      candidates?: unknown[]
+      message: string
+    }
+    expect(res.status).toBe('ambiguous')
+    expect(res.candidates).toHaveLength(2)
+    expect(res.message).toContain('绝不自动选择')
     expect(bed.client.triggerBuild).not.toHaveBeenCalled()
     expect(bed.recordTrigger).not.toHaveBeenCalled()
   })
@@ -557,7 +613,7 @@ describe('偏差登记（对拍发现；不改权威文档，交回流决策）'
     const byName = new Map(defineBuildTools(bed.deps).map((t) => [t.name, t]))
     const empty = await runTool(byName.get('jenkins_build_retry')!, { jobName: 'deploy' }) as Record<string, unknown>
     expect(empty).toEqual({
-      jobName: 'project/deploy', displayName: '部署', connection: 'prod',
+      jobName: 'project/deploy', connection: 'prod',
       status: 'unknown', mode: 'rebuild', message: expect.any(String),
     })
     bed.client.retryBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/9/' }))
@@ -567,7 +623,7 @@ describe('偏差登记（对拍发现；不改权威文档，交回流决策）'
     }))
     const withQueue = await runTool(byName.get('jenkins_build_retry')!, { jobName: 'deploy' }) as Record<string, unknown>
     expect(withQueue).toEqual({
-      jobName: 'project/deploy', displayName: '部署', connection: 'prod',
+      jobName: 'project/deploy', connection: 'prod',
       status: 'running', buildNumber: 91, mode: 'rebuild', message: expect.any(String),
     })
     expect(withQueue).not.toHaveProperty('queueId')

@@ -59,7 +59,7 @@ export function defineJobTools(deps: JenkinsToolsDeps): ToolDefinition[] {
 
     defineTool({
       name: 'jenkins_job_resolve',
-      description: '将Jenkins任务名解析为完整路径（精确优先；多候选返回 candidates 供确认，绝不自动选择）。返回 ResolveJobResult。',
+      description: '将Jenkins任务名解析为完整路径（精确优先；无匹配或无法解析时返回 resolved=false，多候选返回 candidates 供确认，绝不自动选择）。仅在需要独立解析 job 路径时调用，触发构建时默认不需要调用。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         path: { type: 'string', description: '任务名或路径', required: true },
@@ -74,10 +74,10 @@ export function defineJobTools(deps: JenkinsToolsDeps): ToolDefinition[] {
 
     defineTool({
       name: 'jenkins_job_info',
-      description: '获取Jenkins任务详情（JobInfo：color/buildable/lastBuild/builds 等；jobName 支持模糊解析，多候选时停下询问、不自动选择）。',
+      description: '获取Jenkins任务详情（JobInfo：color/buildable/lastBuild/builds 等）。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
-        jobName: { type: 'string', description: '任务名或路径', required: true },
+        jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },
       },
       output: { schema: { type: 'json', description: 'JobInfo' }, render: (_args, value) => textContent(value) },
       async execute(args) {
@@ -89,10 +89,10 @@ export function defineJobTools(deps: JenkinsToolsDeps): ToolDefinition[] {
 
     defineTool({
       name: 'jenkins_job_params',
-      description: '获取Jenkins任务参数定义（ParameterDefinition[]，每次现拉最新；jobName 支持模糊解析，多候选时停下询问、不自动选择）。',
+      description: '获取Jenkins任务参数定义（ParameterDefinition[]，每次现拉最新）。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
-        jobName: { type: 'string', description: '任务名或路径', required: true },
+        jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },
       },
       output: { schema: { type: 'json', description: 'ParameterDefinition[]' }, render: (_args, value) => textContent(value) },
       async execute(args) {

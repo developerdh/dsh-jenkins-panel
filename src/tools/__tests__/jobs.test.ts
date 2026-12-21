@@ -121,3 +121,12 @@ describe('jenkins_job_info / job_params', () => {
     expect(value).toHaveLength(1)
   })
 })
+
+describe('工具说明', () => {
+  it('jenkins_job_resolve 说明按约定更新', () => {
+    const { byName } = tools()
+    expect(byName.get('jenkins_job_resolve')!.description).toBe(
+      '将Jenkins任务名解析为完整路径（精确优先；无匹配或无法解析时返回 resolved=false，多候选返回 candidates 供确认，绝不自动选择）。仅在需要独立解析 job 路径时调用，触发构建时默认不需要调用。',
+    )
+  })
+})

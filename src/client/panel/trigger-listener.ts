@@ -136,7 +136,11 @@ export function registerTriggerListener(ctx: ClientContext, onTriggered: () => v
       if (result) return { id: result.callId, role: 'update' as const }
       return null
     },
-    start: () => ({ callId: null as string | null, name: null as string | null }),
+    start: (_context: unknown, match: { event: EventLike }) => {
+      // 运行时对 role='start' 只调用 start（不回调 update），必须在 start 内消费 tool/call 记下 callId/name
+      const outcome = step(null, match.event, seen, armed)
+      return outcome.next ?? { callId: null as string | null, name: null as string | null }
+    },
     update: (context: { state: CallState }, match: { event: EventLike }) => {
       const outcome = step(context.state, match.event, seen, armed)
       if (outcome.fire) onTriggered()
