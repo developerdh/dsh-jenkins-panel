@@ -57,6 +57,10 @@ export interface ToolTestBed {
   getClient: ReturnType<typeof vi.fn>
   listConnections: ReturnType<typeof vi.fn>
   recordTrigger: ReturnType<typeof vi.fn>
+  markScheduled: ReturnType<typeof vi.fn>
+  syncBuildOutcome: ReturnType<typeof vi.fn>
+  removeByBuild: ReturnType<typeof vi.fn>
+  deleteRecord: ReturnType<typeof vi.fn>
 }
 
 /** 组装工具层 deps 测试床（client/getClient/listConnections/recordTrigger 均可配置断言） */
@@ -80,6 +84,10 @@ export function createBed(overrides?: Partial<JenkinsToolsDeps>): ToolTestBed {
       source: 'conversation',
     }),
   )
+  const markScheduled = vi.fn(async () => undefined)
+  const syncBuildOutcome = vi.fn(async () => 0)
+  const removeByBuild = vi.fn(async () => 0)
+  const deleteRecord = vi.fn(async () => 1)
   const deps: JenkinsToolsDeps = {
     registry: createConnectionRegistry({
       defaultConnection: 'prod',
@@ -87,12 +95,12 @@ export function createBed(overrides?: Partial<JenkinsToolsDeps>): ToolTestBed {
     }),
     getClient,
     listConnections,
-    triggerRegistry: { recordTrigger } as unknown as TriggerRegistry,
+    triggerRegistry: { recordTrigger, markScheduled, syncBuildOutcome, removeByBuild, delete: deleteRecord } as unknown as TriggerRegistry,
     // 单测跳过真实轮询等待（轮询节奏由 shared.test 直测 waitForScheduling）；按需可覆盖
     schedulePoll: { sleep: async () => {} },
     ...overrides,
   }
-  return { deps, client, getClient, listConnections, recordTrigger }
+  return { deps, client, getClient, listConnections, recordTrigger, markScheduled, syncBuildOutcome, removeByBuild, deleteRecord }
 }
 
 /** 执行工具（args + 假 exec） */

@@ -4,11 +4,11 @@
 
 ### Requirement: 触发结果返回调度状态
 
-`jenkins_build_trigger` 触发请求被 Jenkins 接受后 SHALL 返回 `jobName`（解析后的完整路径）、`displayName`（缺省回退 `jobName`）、`connection`（解析后的连接名）、`status` 与 `message`。`status` 取值为 `running`、`timeout`、`not_scheduled`、`unknown` 之一。结果 MUST NOT 包含 `queueId` 或 `queueUrl`。`status` 为 `running` 时结果 SHALL 包含 `buildNumber`（整数）；其余状态 MUST NOT 包含 `buildNumber`。
+`jenkins_build_trigger` 触发请求被 Jenkins 接受后 SHALL 返回 `jobName`（解析后的完整路径）、`connection`（解析后的连接名）、`status` 与 `message`。`status` 取值为 `running`、`timeout`、`not_scheduled`、`unknown`。结果 MUST NOT 包含 `queueId` 或 `queueUrl`。`status` 为 `running` 时结果 SHALL 包含 `buildNumber`（整数）；其余状态 MUST NOT 包含 `buildNumber`。
 
 #### Scenario: 确认进入执行
 - **WHEN** 在连接 `prod` 上触发 `project/deploy` 且队列项已分配执行器
-- **THEN** 结果包含 `jobName = project/deploy`、`displayName`、`connection = prod`、`status = running` 与 `buildNumber`
+- **THEN** 结果包含 `jobName = project/deploy`、`connection = prod`、`status = running` 与 `buildNumber`
 - **AND** 结果不包含 `queueId`、`queueUrl`
 
 #### Scenario: 等待超时
@@ -24,6 +24,24 @@
 - **WHEN** 触发响应没有可解析的队列位置，或轮询无法得出确定结论
 - **THEN** 结果包含 `status = unknown` 与说明原因的 `message`
 - **AND** 调用不因未确认调度而抛错
+
+### Requirement: 任务解析失败正常返回
+
+`jenkins_build_trigger` 与 `jenkins_build_retry` 对任务名解析失败 SHALL 作为正常结果返回而非抛错：未匹配任务返回 `status = not_found` 与 `message`；匹配多个返回 `status = ambiguous`、`candidates`（`JobMatchInfo[]`，最多 10 条）与 `message`。两类结果 SHALL 包含 `connection` 与 `status`，MUST NOT 包含 `jobName`、`buildNumber`（重试仍恒含 `mode`），且 MUST NOT 调用触发接口或写入触发记录。`jobName` 为空或纯空白、连接解析错误、解析阶段 401/403/5xx/网络错误 MUST 保持抛错。
+
+#### Scenario: 未找到任务
+- **WHEN** 在连接 `prod` 上以 `jobName = no-such-job` 触发且无匹配任务
+- **THEN** 结果包含 `connection = prod`、`status = not_found` 与未找到任务的 `message`
+- **AND** 不调用触发接口、不写入触发记录
+
+#### Scenario: 多候选停下询问
+- **WHEN** 触发时任务名匹配到多个任务
+- **THEN** 结果包含 `status = ambiguous`、`candidates`（最多 10 条）与 `message`
+- **AND** 结果不包含 `jobName`、`buildNumber`，不自动选择任一候选
+
+#### Scenario: 空任务名仍抛错
+- **WHEN** `jobName` 为空或纯空白
+- **THEN** 工具调用以「任务名不能为空」失败，不触发、不写记录
 
 ### Requirement: 等待调度确认的轮询语义
 
@@ -81,12 +99,17 @@
 
 ### Requirement: 重试结果与触发同构
 
-`jenkins_build_retry` SHALL 采用与触发相同的等待语义、状态判定与字段集合，并恒返回 `mode`：`rebuild` 表示走 `/rebuild`，`parameters` 表示回退为读取上次参数后重新触发。
+`jenkins_build_retry` SHALL 采用与触发相同的等待语义、状态判定、解析失败结果与字段集合，并恒返回 `mode`：`rebuild` 表示走 `/rebuild`，`parameters` 表示回退为读取上次参数后重新触发；未进入重试路径（解析失败）时 `mode` 取 `rebuild`。
 
 #### Scenario: 重试确认进入执行
 - **WHEN** 对 `project/deploy` 执行重试且队列项已分配执行器
-- **THEN** 结果包含 `jobName`、`displayName`、`connection`、`status = running`、`buildNumber` 与 `mode = rebuild`
+- **THEN** 结果包含 `jobName`、`connection`、`status = running`、`buildNumber` 与 `mode = rebuild`
 - **AND** 结果不包含 `queueId`、`queueUrl`
+
+#### Scenario: 重试解析失败
+- **WHEN** 重试的任务名匹配到多个任务
+- **THEN** 结果包含 `connection`、`status = ambiguous`、`candidates`、`mode` 与 `message`
+- **AND** 不调用重试接口、不写入触发记录
 
 #### Scenario: 回退重触发
 - **WHEN** 目标 Jenkins 未安装 Rebuilder 插件，重试回退为读取上次参数后重新触发
@@ -95,17 +118,25 @@
 
 ### Requirement: 触发记录写入规则
 
-触发或重试请求被接受后，工具 SHALL 在 `running`、`timeout`、`unknown` 分支写入触发记录：`running` 带 `buildNumber`，`timeout` 与 `unknown` 在取得队列编号时内部记录 `queueId`（不进入工具返回）；`not_scheduled` MUST NOT 写入触发记录。
+触发或重试请求被接受后，工具 SHALL 立即写入状态为 `queued` 的触发记录（取得队列编号时内部记录 `queueId`，不进入工具返回），随后按轮询结果更新：`running` 分支补 `buildNumber` 并推进为 `running`；`timeout` 与 `unknown` 分支保留 `queued` 记录；`not_scheduled` 分支 SHALL 删除该记录；解析失败（`not_found`/`ambiguous`）MUST NOT 写入触发记录。状态更新 SHALL 幂等且不回退既有终态。
+
+#### Scenario: 接受即写排队记录
+- **WHEN** Jenkins 接受触发请求且轮询尚未结束
+- **THEN** 触发记录已存在且状态为 `queued`，包含 `jobName`、`connection` 与内部 `queueId`
 
 #### Scenario: 成功调度写入记录
 - **WHEN** 触发返回 `running`
 - **THEN** 触发记录包含 `jobName`、`connection`、`buildNumber` 且状态为 `running`
 
-#### Scenario: 未调度不写记录
+#### Scenario: 未调度移除记录
 - **WHEN** 触发返回 `not_scheduled`
-- **THEN** 不产生触发记录
+- **THEN** 接受请求时创建的记录被删除，最终不保留该记录
 
 #### Scenario: 超时保留记录
 - **WHEN** 触发返回 `timeout` 且取得队列编号
 - **THEN** 触发记录包含 `queueId` 且状态为 `queued`
 - **AND** 工具返回不包含 `queueId`
+
+#### Scenario: 解析失败不写记录
+- **WHEN** 触发返回 `not_found` 或 `ambiguous`
+- **THEN** 不产生触发记录

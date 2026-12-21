@@ -73,7 +73,7 @@ export function defineOpsTools(deps: JenkinsToolsDeps): ToolDefinition[] {
       description: '获取Jenkins任务工作空间信息（WorkspaceInfo：路径/最后构建/可构建；404=从未构建则无路径）。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
-        jobName: { type: 'string', description: '任务名或路径', required: true },
+        jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },
       },
       output: { schema: { type: 'json', description: 'WorkspaceInfo' }, render: (_args, value) => textContent(value) },
       async execute(args) {
@@ -88,18 +88,17 @@ export function defineOpsTools(deps: JenkinsToolsDeps): ToolDefinition[] {
       description: '清空Jenkins任务工作空间（**dry-run 默认 true 只预览**，确认后 dryRun=false 执行；days 参数暂不生效）。返回预览或执行结果。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
-        jobName: { type: 'string', description: '任务名或路径', required: true },
+        jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },
         days: { type: 'integer', description: '仅清理 N 天未运行的工作空间（暂不生效）' },
         dryRun: { type: 'boolean', description: '仅预览不执行（默认 true）' },
       },
-      output: { schema: { type: 'json', description: '{ dryRun, jobName, displayName, connection, info? } 或 { dryRun, ok, jobName, displayName, connection, message }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ dryRun, jobName, connection, info? } 或 { dryRun, ok, jobName, connection, message }' }, render: (_args, value) => textContent(value) },
       async execute(args) {
         const connection = deps.registry.resolve(args.connection).name
         const client = await deps.getClient(connection)
-        const { fullName, displayName } = await resolveJobPath(client, args.jobName, deps.jobCache)
+        const { fullName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         const identity = {
           jobName: fullName,
-          displayName: displayName ?? fullName,
           connection,
         }
         if (args.dryRun !== false) {
@@ -158,7 +157,7 @@ export function defineOpsTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_connection_list',
       description:
-        '列出当前已配置的全部 Jenkins 连接（name/url/isDefault/hasToken；不含任何凭据）。**无 connection 参数**——枚举全部连接；返回的 name 可作为其它 jenkins_* 工具的 connection 参数（缺省走默认连接）；url 用于名称模糊时判别环境。',
+        '列出当前已配置的全部 Jenkins 连接。返回结果中，name 为其他工具需要的 connection 参数；url 可用于名称模糊时判别环境。仅在明确需要查询连接信息时调用，触发构建时默认不需要调用。',
       parameters: {},
       output: { schema: { type: 'json', description: 'ConnectionSummary[]（含 url）' }, render: (_args, value) => textContent(value) },
       async execute() {

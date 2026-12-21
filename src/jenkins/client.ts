@@ -345,18 +345,19 @@ export class JenkinsClient {
     }
   }
 
-  /** build_status/info：构建信息（缺省最新构建，lastBuild 别名） */
-  getBuildInfo(jobName: string, buildNumber?: number): Promise<BuildInfo> {
+  /** build_status/info：构建信息（缺省最新构建，lastBuild 别名）；timeoutMs 供轮询按剩余预算传入 */
+  getBuildInfo(jobName: string, buildNumber?: number, timeoutMs?: number): Promise<BuildInfo> {
+    const config = timeoutMs === undefined ? undefined : { timeout: timeoutMs }
     return this.get<BuildInfo>(
       `${this.buildPath(jobName, buildNumber)}/api/json`,
-      undefined,
+      config,
       `buildInfo:${jobName}#${buildNumber ?? 'last'}`,
     )
   }
 
   /** build_status：与 getBuildInfo 同端点（语义别名，供路由/工具按名调用） */
-  getBuildStatus(jobName: string, buildNumber?: number): Promise<BuildInfo> {
-    return this.getBuildInfo(jobName, buildNumber)
+  getBuildStatus(jobName: string, buildNumber?: number, timeoutMs?: number): Promise<BuildInfo> {
+    return this.getBuildInfo(jobName, buildNumber, timeoutMs)
   }
 
   /** build_log：consoleText + 分页切片（startLine/limit/tail；缺省 tail=500） */

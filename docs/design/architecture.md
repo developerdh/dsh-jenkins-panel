@@ -128,7 +128,7 @@ dsh-jenkins-panel/
 
 「总览」的数据源：记录**对话内触发过的构建**，跨连接混合、按工作区聚合。
 
-- 写入：`jenkins_build_trigger` / `jenkins_build_retry` 成功后写一条元数据（不含日志/产物）。
+- 写入：`jenkins_build_trigger` / `jenkins_build_retry` 在请求被接受时立即写一条 `queued` 元数据（不含日志/产物），轮询确认后补 `buildNumber` 并推进状态；`not_scheduled` 删除该记录。`jenkins_build_cancel` 确认终态后按构建身份同步记录状态，`jenkins_build_delete` 成功后移除对应记录。
 - 持久化：`$DSH_HOME/dsh-jenkins-panel/registry.json`；原子写（tmp + fsync + rename），
   单写链串行化；文件损坏备份为 `.corrupt-<ts>` 后重建空表。
 - 清理：超 TTL 全清；每会话超限时优先淘汰最旧**终态**记录（在途永不淘汰）；写入时、启动时、

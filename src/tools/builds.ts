@@ -14,13 +14,16 @@ import { getAllBuildHistory } from '../jenkins/all-build-history.js'
 import type { BuildResult, ParameterDefinition } from '../jenkins/types.js'
 import {
   asJson,
+  buildCancelMessage,
   buildScheduleMessage,
   queueIdFromUrl,
   recordTriggered,
+  resolveJobForTrigger,
   resolveJobPath,
   resolveSchedulePollOptions,
   sleep,
   textContent,
+  waitForCancel,
   waitForScheduling,
   type JenkinsToolsDeps,
 } from './shared.js'
@@ -48,46 +51,60 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_trigger',
       description:
-        '触发Jenkins任务构建：自动解析任务名（多候选时停下询问）、补齐默认参数并合并传入参数；触发请求被接受后等待队列项分配执行器（最长 60 秒），不等待构建完成。任何状态下都不要自动重复触发或自动重试；确需重试须先核对状态并得到用户确认。\n' +
+        '触发Jenkins任务构建。用户未指明时直接调用此工具触发构建，不要额外调用其他工具；用户指明的情况除外。任何状态下都不要自动重复触发或自动重试；确需重试须先核对状态并得到用户确认。\n' +
         '返回 status：\n' +
-        '- running：已确认进入执行，直接汇报。buildNumber 可供后续用户主动调用 jenkins_build_status / jenkins_build_log 时使用；\n' +
-        '- timeout：仍在排队（原因见 message），未失败；向用户说明排队原因，用户要求时可稍后用 jenkins_build_status（不传构建号取最新）核对；\n' +
-        '- not_scheduled：队列项在进入执行前消失（被取消或队列项失效）；先用 jenkins_queue_list / jenkins_build_history 核对是否已有构建；\n' +
-        '- unknown：触发请求已被接受但无法确认调度结果；先用 jenkins_build_status（不传构建号取最新）核对。',
+        '- running：已确认进入执行，直接汇报；buildNumber 可供后续用户主动调用 jenkins_build_status 或 jenkins_build_log 时使用。\n' +
+        '- timeout：仍在排队，未失败；向用户说明 message 中的排队原因，用户要求时用 jenkins_build_status 不传构建号核对最新构建。\n' +
+        '- not_scheduled：队列项在进入执行前消失，未触发成功；先用 jenkins_queue_list 或 jenkins_build_history 核对是否已有构建。\n' +
+        '- unknown：触发请求已被接受但无法确认调度结果；先用 jenkins_build_status 不传构建号核对最新构建。\n' +
+        '- not_found：未找到匹配任务，未触发；请用户核对任务名或完整路径。\n' +
+        '- ambiguous：匹配到多个任务，未触发；candidates 列出候选，向用户确认完整路径后再调用，不要自动选择。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
-        jobName: { type: 'string', description: '任务名或路径（多候选时停下询问）', required: true },
+        jobName: { type: 'string', description: '任务名或路径', required: true },
         parameters: { type: 'object', additionalProperties: true, description: '构建参数（覆盖默认值；缺省用任务默认参数）' },
         delay: { type: 'integer', description: '延迟触发（秒）' },
       },
-      output: { schema: { type: 'json', description: '{ jobName, displayName, connection, status, buildNumber?, message }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ jobName?, connection, status, buildNumber?, candidates?, message }' }, render: (_args, value) => textContent(value) },
       async execute(args, exec) {
         const connection = deps.registry.resolve(args.connection).name
         const client = await deps.getClient(connection)
-        const { fullName, displayName } = await resolveJobPath(client, args.jobName, deps.jobCache)
+        const resolved = await resolveJobForTrigger(client, args.jobName, deps.jobCache)
+        if (!resolved.ok) {
+          return asJson({
+            connection,
+            status: resolved.status,
+            ...(resolved.status === 'ambiguous' ? { candidates: resolved.candidates } : {}),
+            message: resolved.message,
+          })
+        }
+        const { fullName, displayName } = resolved
         const definitions = await client.getJobParams(fullName)
         const merged = mergeParams(definitions, args.parameters)
         if (args.delay && args.delay > 0) await sleep(args.delay * 1000)
         const { queueUrl } = await client.triggerBuild(fullName, merged)
         const queueId = queueIdFromUrl(queueUrl)
+        const name = displayName ?? fullName
+        // 触发请求被接受即写 queued 记录（总览立即可见）；轮询结束后按结果更新或移除
+        const record = await recordTriggered(deps, exec, {
+          connection,
+          jobName: fullName,
+          displayName: name,
+          ...(queueId === undefined ? {} : { queueId }),
+          params: merged,
+        })
         const polled = await waitForScheduling(client, queueId, deps.schedulePoll)
         const pollConfig = resolveSchedulePollOptions(deps.schedulePoll)
-        const name = displayName ?? fullName
         const message = buildScheduleMessage({ action: '触发', jobName: fullName, connection, waitMs: pollConfig.waitMs, result: polled })
-        // 未调度不写记录；其余分支写入（running 带 buildNumber，timeout/unknown 内部保留 queueId）
-        if (polled.status !== 'not_scheduled') {
-          await recordTriggered(deps, exec, {
-            connection,
-            jobName: fullName,
-            displayName: name,
-            ...(queueId === undefined ? {} : { queueId }),
-            ...(polled.status === 'running' ? { buildNumber: polled.buildNumber } : {}),
-            params: merged,
-          })
+        if (record) {
+          if (polled.status === 'running') {
+            await deps.triggerRegistry?.markScheduled(record.id, polled.buildNumber)
+          } else if (polled.status === 'not_scheduled') {
+            await deps.triggerRegistry?.delete(record.sessionId, record.id)
+          }
         }
         return asJson({
           jobName: fullName,
-          displayName: name,
           connection,
           status: polled.status,
           ...(polled.status === 'running' ? { buildNumber: polled.buildNumber } : {}),
@@ -102,7 +119,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         '获取Jenkins构建状态（BuildInfo；buildNumber 缺省为最新构建。触发/重试成功后优先传入返回的 buildNumber，避免并发时取错最新构建）。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
-        jobName: { type: 'string', description: '任务名或路径', required: true },
+        jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },
         buildNumber: { type: 'integer', description: '构建号（缺省最新）' },
       },
       output: { schema: { type: 'json', description: 'BuildInfo' }, render: (_args, value) => textContent(value) },
@@ -119,7 +136,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         '获取Jenkins构建详情（BuildInfo 全量原始 JSON：含参数 actions/产物 artifacts/变更集 changeSet，以 Jenkins 返回为准）。比 jenkins_build_status 更重，用于深入排查。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
-        jobName: { type: 'string', description: '任务名或路径', required: true },
+        jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },
         buildNumber: { type: 'integer', description: '构建号（缺省最新）' },
       },
       output: { schema: { type: 'json', description: 'BuildInfo（含原始扩展字段）' }, render: (_args, value) => textContent(value) },
@@ -136,7 +153,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         '获取Jenkins构建日志（LogOutput：jobName/buildNumber/log/totalLines）。必须指定 tail 或 limit 之一（防止全量拉取）；超限时提示用 startLine/limit 分页。buildNumber 缺省为最新，优先传入触发/重试返回的 buildNumber。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
-        jobName: { type: 'string', description: '任务名或路径', required: true },
+        jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },
         buildNumber: { type: 'integer', description: '构建号（缺省最新）' },
         startLine: { type: 'integer', description: '起始行号（0-based）' },
         limit: { type: 'integer', description: '从起始行向后取多少行' },
@@ -167,7 +184,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
       description: '获取Jenkins构建历史（BuildHistory：builds 摘要列表 + totalCount；支持状态过滤/数量限制）。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
-        jobName: { type: 'string', description: '任务名或路径', required: true },
+        jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },
         limit: { type: 'integer', description: '最多返回条数（默认 20）' },
         status: { type: 'string', enum: ['SUCCESS', 'FAILURE', 'UNSTABLE', 'ABORTED', 'NOT_BUILT', 'IN_PROGRESS'], description: '按构建结果过滤' },
       },
@@ -206,42 +223,57 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_retry',
       description:
-        '重试Jenkins构建（复用上次构建的实际参数）。重试请求被接受后等待队列项分配执行器（最长 60 秒），不等待构建完成。任何状态下都不要自动重复触发或自动重试；确需重试须先核对状态并得到用户确认。\n' +
+        '重试Jenkins构建，复用上次构建的实际参数。重试请求被接受后等待队列项分配执行器，最长 60 秒，不等待构建完成。任何状态下都不要自动重复触发或自动重试；确需重试须先核对状态并得到用户确认。\n' +
         '返回 status 语义与 jenkins_build_trigger 相同：\n' +
-        '- running：已确认进入执行，直接汇报。buildNumber 可供后续用户主动调用 jenkins_build_status / jenkins_build_log 时使用；\n' +
-        '- timeout：仍在排队（原因见 message），未失败；向用户说明排队原因，用户要求时可稍后用 jenkins_build_status（不传构建号取最新）核对；\n' +
-        '- not_scheduled：队列项在进入执行前消失（被取消或队列项失效）；先用 jenkins_queue_list / jenkins_build_history 核对是否已有构建；\n' +
-        '- unknown：重试请求已被接受但无法确认调度结果；先用 jenkins_build_status（不传构建号取最新）核对。\n' +
+        '- running：已确认进入执行，直接汇报；buildNumber 可供后续用户主动调用 jenkins_build_status 或 jenkins_build_log 时使用。\n' +
+        '- timeout：仍在排队，未失败；向用户说明 message 中的排队原因，用户要求时用 jenkins_build_status 不传构建号核对最新构建。\n' +
+        '- not_scheduled：队列项在进入执行前消失，未触发成功；先用 jenkins_queue_list 或 jenkins_build_history 核对是否已有构建。\n' +
+        '- unknown：重试请求已被接受但无法确认调度结果；先用 jenkins_build_status 不传构建号核对最新构建。\n' +
+        '- not_found：未找到匹配任务，未触发；请用户核对任务名或完整路径。\n' +
+        '- ambiguous：匹配到多个任务，未触发；candidates 列出候选，向用户确认完整路径后再调用，不要自动选择。\n' +
         '另恒返回 mode：rebuild 表示经重建入口触发，parameters 表示按上次构建实际参数重新触发；两者结果等价，仅为触发路径标识。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径', required: true },
       },
-      output: { schema: { type: 'json', description: '{ jobName, displayName, connection, status, buildNumber?, mode, message }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ jobName?, connection, status, buildNumber?, candidates?, mode, message }' }, render: (_args, value) => textContent(value) },
       async execute(args, exec) {
         const connection = deps.registry.resolve(args.connection).name
         const client = await deps.getClient(connection)
-        const { fullName, displayName } = await resolveJobPath(client, args.jobName, deps.jobCache)
+        const resolved = await resolveJobForTrigger(client, args.jobName, deps.jobCache)
+        if (!resolved.ok) {
+          return asJson({
+            connection,
+            status: resolved.status,
+            ...(resolved.status === 'ambiguous' ? { candidates: resolved.candidates } : {}),
+            mode: 'rebuild',
+            message: resolved.message,
+          })
+        }
+        const { fullName, displayName } = resolved
         const { queueUrl, mode, params } = await client.retryBuild(fullName)
         const queueId = queueIdFromUrl(queueUrl)
+        const name = displayName ?? fullName
+        // 重试请求被接受即写 queued 记录（参数采样：回退路径能拿到回放参数）；轮询结束后按结果更新或移除
+        const record = await recordTriggered(deps, exec, {
+          connection,
+          jobName: fullName,
+          displayName: name,
+          ...(queueId === undefined ? {} : { queueId }),
+          params: params ?? {},
+        })
         const polled = await waitForScheduling(client, queueId, deps.schedulePoll)
         const pollConfig = resolveSchedulePollOptions(deps.schedulePoll)
-        const name = displayName ?? fullName
         const message = buildScheduleMessage({ action: '重试', jobName: fullName, connection, waitMs: pollConfig.waitMs, result: polled })
-        // 未调度不写记录；参数采样：回退路径能拿到回放参数，写进记录让总览显示真实参数
-        if (polled.status !== 'not_scheduled') {
-          await recordTriggered(deps, exec, {
-            connection,
-            jobName: fullName,
-            displayName: name,
-            ...(queueId === undefined ? {} : { queueId }),
-            ...(polled.status === 'running' ? { buildNumber: polled.buildNumber } : {}),
-            params: params ?? {},
-          })
+        if (record) {
+          if (polled.status === 'running') {
+            await deps.triggerRegistry?.markScheduled(record.id, polled.buildNumber)
+          } else if (polled.status === 'not_scheduled') {
+            await deps.triggerRegistry?.delete(record.sessionId, record.id)
+          }
         }
         return asJson({
           jobName: fullName,
-          displayName: name,
           connection,
           status: polled.status,
           ...(polled.status === 'running' ? { buildNumber: polled.buildNumber } : {}),
@@ -254,25 +286,49 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_cancel',
       description:
-        '停止（取消）正在运行的Jenkins构建；buildNumber 必填。返回 { ok, jobName, displayName, connection, buildNumber, message }。排队中的构建请用 jenkins_queue_cancel。',
+        '停止（取消）正在运行的Jenkins构建；buildNumber 必填。排队中的构建请用 jenkins_queue_cancel。任何状态下都不要因 timeout 或 unknown 自动重复调用取消；确需再次取消须先核对状态并得到用户确认。\n' +
+        '返回 status：\n' +
+        '- canceled：已确认停止，直接汇报，无需再调用 jenkins_build_status。\n' +
+        '- finished：停止生效前构建已自行结束，result 即最终构建结果；直接按该结果汇报，无需再调用 jenkins_build_status。\n' +
+        '- timeout：停止请求已提交但等待上限内仍在运行；向用户说明尚未停止。\n' +
+        '- unknown：停止请求已提交但查询构建状态失败；向用户说明无法确认停止结果。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
-        jobName: { type: 'string', description: '任务名或路径', required: true },
+        jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },
         buildNumber: { type: 'integer', description: '构建号', required: true },
       },
-      output: { schema: { type: 'json', description: '{ ok, jobName, displayName, connection, buildNumber, message }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ status, jobName, connection, buildNumber, result?, message }' }, render: (_args, value) => textContent(value) },
       async execute(args) {
         const connection = deps.registry.resolve(args.connection).name
         const client = await deps.getClient(connection)
-        const { fullName, displayName } = await resolveJobPath(client, args.jobName, deps.jobCache)
+        const { fullName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         await client.cancelBuild(fullName, args.buildNumber)
-        return asJson({
-          ok: true,
+        const polled = await waitForCancel(client, fullName, args.buildNumber, deps.schedulePoll)
+        const pollConfig = resolveSchedulePollOptions(deps.schedulePoll)
+        const message = buildCancelMessage({
           jobName: fullName,
-          displayName: displayName ?? fullName,
           connection,
           buildNumber: args.buildNumber,
-          message: `已请求停止 ${fullName} #${args.buildNumber}`,
+          waitMs: pollConfig.waitMs,
+          result: polled,
+        })
+        // 已知终态时同步总览记录（无匹配记录自动跳过；失败流转仍走注册表统一钩子）
+        if (polled.status === 'canceled' || polled.status === 'finished') {
+          const outcome = polled.status === 'canceled' ? ('ABORTED' as const) : polled.result
+          await deps.triggerRegistry?.syncBuildOutcome({
+            connection,
+            jobName: fullName,
+            buildNumber: args.buildNumber,
+            result: outcome,
+          })
+        }
+        return asJson({
+          status: polled.status,
+          jobName: fullName,
+          connection,
+          buildNumber: args.buildNumber,
+          ...(polled.status === 'finished' ? { result: polled.result } : {}),
+          message,
         })
       },
     }),
@@ -280,22 +336,22 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_delete',
       description:
-        '删除Jenkins构建记录（不可恢复）。返回 { ok, jobName, displayName, connection, buildNumber, message }。',
+        '删除Jenkins构建记录（不可恢复）。返回 { ok, jobName, connection, buildNumber, message }。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
-        jobName: { type: 'string', description: '任务名或路径', required: true },
+        jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },
         buildNumber: { type: 'integer', description: '构建号', required: true },
       },
-      output: { schema: { type: 'json', description: '{ ok, jobName, displayName, connection, buildNumber, message }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ ok, jobName, connection, buildNumber, message }' }, render: (_args, value) => textContent(value) },
       async execute(args) {
         const connection = deps.registry.resolve(args.connection).name
         const client = await deps.getClient(connection)
-        const { fullName, displayName } = await resolveJobPath(client, args.jobName, deps.jobCache)
+        const { fullName } = await resolveJobPath(client, args.jobName, deps.jobCache)
         await client.deleteBuild(fullName, args.buildNumber)
+        await deps.triggerRegistry?.removeByBuild(connection, fullName, args.buildNumber)
         return asJson({
           ok: true,
           jobName: fullName,
-          displayName: displayName ?? fullName,
           connection,
           buildNumber: args.buildNumber,
           message: `已删除构建 ${fullName} #${args.buildNumber}`,
@@ -309,7 +365,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         '获取Jenkins构建产物列表（Artifact[]：displayPath/fileName/relativePath）。buildNumber 缺省为最新，优先传入触发/重试返回的 buildNumber。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
-        jobName: { type: 'string', description: '任务名或路径', required: true },
+        jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },
         buildNumber: { type: 'integer', description: '构建号（缺省最新）' },
       },
       output: { schema: { type: 'json', description: 'Artifact[]' }, render: (_args, value) => textContent(value) },

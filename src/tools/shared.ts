@@ -16,6 +16,7 @@ import { JenkinsApiError, type JenkinsClient } from '../jenkins/client.js'
 import type { JobCache } from '../jenkins/job-cache.js'
 import { resolveJob } from '../jenkins/resolver.js'
 import type { ConnectionRegistry, ConnectionSummary } from '../jenkins/connection.js'
+import type { BuildResult, JobMatchInfo } from '../jenkins/types.js'
 import { UNKNOWN_WORKSPACE_ID, type TriggerRecord, type TriggerRegistry } from '../jenkins/registry.js'
 
 /** 工具层依赖（registerJenkinsTools 第二参；架构 §2.1 形态，接线方在 apply() 组装） */
@@ -98,6 +99,33 @@ export async function resolveJobPath(
     return { fullName: result.fullName, displayName: result.candidates?.[0]?.displayName }
   }
   throw new Error(result.message)
+}
+
+/** 触发/重试的任务名解析结果：成功返回解析身份，失败返回可正常回传的状态与候选 */
+export type ResolveJobOutcome =
+  | { ok: true; fullName: string; displayName?: string }
+  | { ok: false; status: 'not_found' | 'ambiguous'; message: string; candidates: JobMatchInfo[] }
+
+/**
+ * 触发/重试专用解析：与 resolveJobPath 共用同一解析器与缓存，但把「未找到 / 多候选」
+ * 作为正常结果返回（不抛错），供工具以 not_found / ambiguous 状态回传。
+ * 空 jobName 仍抛错（入参错误）；解析阶段上游错误原样抛出。
+ */
+export async function resolveJobForTrigger(
+  client: JenkinsClient,
+  name: string,
+  cache?: JobCache,
+): Promise<ResolveJobOutcome> {
+  if (!name.trim()) throw new Error('任务名不能为空')
+  const result = await resolveJob(client, name, true, cache)
+  if (result.resolved && result.fullName) {
+    return { ok: true, fullName: result.fullName, displayName: result.candidates?.[0]?.displayName }
+  }
+  const candidates = result.candidates ?? []
+  if (candidates.length > 0) {
+    return { ok: false, status: 'ambiguous', message: result.message, candidates: candidates.slice(0, 10) }
+  }
+  return { ok: false, status: 'not_found', message: result.message, candidates: [] }
 }
 
 /** 触发记录写入（build_trigger/retry 成功时调用；无注册表或会话上下文则跳过） */
@@ -242,6 +270,81 @@ export interface ScheduleMessageInput {
   connection: string
   waitMs: number
   result: SchedulePollResult
+}
+
+/** 取消等待结果：canceled=已确认停止；finished=停止生效前已自行结束（带 result）；timeout=等待上限内仍在运行；unknown=查询失败 */
+export type CancelPollResult =
+  | { status: 'canceled' }
+  | { status: 'finished'; result: BuildResult }
+  | { status: 'timeout' }
+  | { status: 'unknown'; error: string }
+
+/**
+ * 轮询构建状态直到停止生效或到达等待上限；参数节奏与 waitForScheduling 共用同一组选项与默认值。
+ * 构建进入终态：ABORTED → canceled，其余终态 → finished（带 result）。鉴权错误立即 unknown。
+ */
+export async function waitForCancel(
+  client: Pick<JenkinsClient, 'getBuildStatus'>,
+  jobName: string,
+  buildNumber: number,
+  options?: SchedulePollOptions,
+): Promise<CancelPollResult> {
+  const { intervalMs, maxAttempts, waitMs, requestTimeoutMs } = resolveSchedulePollOptions(options)
+  const sleepFn = options?.sleep ?? sleep
+  const now = options?.now ?? Date.now
+  const startedAt = now()
+  let lastOutcome: 'running' | 'error' | undefined
+  let lastError: string | undefined
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const budgetBeforeSleep = waitMs - (now() - startedAt)
+    if (budgetBeforeSleep <= 0) break
+    await sleepFn(Math.min(intervalMs, budgetBeforeSleep))
+    const elapsed = now() - startedAt
+    if (elapsed >= waitMs) break
+    const timeoutMs = Math.max(1, Math.min(requestTimeoutMs, waitMs - elapsed))
+    let info
+    try {
+      info = await client.getBuildStatus(jobName, buildNumber, timeoutMs)
+    } catch (err) {
+      lastOutcome = 'error'
+      lastError = err instanceof Error ? err.message : String(err)
+      if (err instanceof JenkinsApiError && (err.kind === 'unauthorized' || err.kind === 'forbidden')) {
+        return { status: 'unknown', error: lastError }
+      }
+      continue
+    }
+    // 构建中 Jenkins 返回 result: null（不是缺字段），必须按终态字符串判定，否则 null 会被误判为 finished
+    const result = info.result as BuildResult | null | undefined
+    if (result === 'ABORTED') return { status: 'canceled' }
+    if (typeof result === 'string' && result !== 'IN_PROGRESS') return { status: 'finished', result }
+    lastOutcome = 'running'
+  }
+
+  if (lastOutcome === 'error') return { status: 'unknown', error: lastError ?? '查询构建状态未取得有效响应' }
+  return { status: 'timeout' }
+}
+
+export interface CancelMessageInput {
+  jobName: string
+  connection: string
+  buildNumber: number
+  waitMs: number
+  result: CancelPollResult
+}
+
+/** 取消各状态的事实性 message（行为引导在工具说明中） */
+export function buildCancelMessage(input: CancelMessageInput): string {
+  const { jobName, connection, buildNumber, waitMs, result } = input
+  if (result.status === 'canceled') return `已确认停止：${jobName} #${buildNumber}（连接 ${connection}）`
+  if (result.status === 'finished') {
+    return `构建在停止生效前已结束：${jobName} #${buildNumber}（result=${result.result}）`
+  }
+  if (result.status === 'timeout') {
+    const seconds = Math.max(1, Math.round(waitMs / 1000))
+    return `已等待 ${seconds} 秒，已请求停止但构建仍在运行`
+  }
+  return `停止请求已被接受，但查询构建状态失败：${result.error}`
 }
 
 /** 各状态的事实性 message（行为引导在工具说明中，不进结果） */

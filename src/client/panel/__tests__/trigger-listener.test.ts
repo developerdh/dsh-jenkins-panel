@@ -13,9 +13,9 @@
  * 为一级 `tool` role 消息——callId 读 `message.toolCallId`，isError 判定唯一判据
  * `message.isError === true`；`data.error`（含新 `reason` 字段）只是冗余投影，不参与判定。
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
-import { readToolCall, readToolResult, step, TRIGGER_TOOL_NAMES } from '../trigger-listener.js'
+import { readToolCall, readToolResult, registerTriggerListener, step, TRIGGER_TOOL_NAMES } from '../trigger-listener.js'
 
 /** 造一条 tool/call 事件 */
 function call(callId: string, name: string) {
@@ -107,5 +107,39 @@ describe('step（触发判定状态机）', () => {
 
   it('recognises both trigger tools', () => {
     expect([...TRIGGER_TOOL_NAMES].sort()).toEqual(['jenkins_build_retry', 'jenkins_build_trigger'])
+  })
+})
+
+describe('registerTriggerListener（按运行时 start/update 调度协议联调）', () => {
+  it('start 消费 tool/call 记名，update 收到成功 result 时触发回调（运行时 start 后不会再回调 update）', async () => {
+    let definition: {
+      match: (event: unknown) => { id: string; role: 'start' | 'update' } | null
+      start: (...args: unknown[]) => unknown
+      update: (...args: unknown[]) => unknown
+    } | undefined
+    const ctx = {
+      uiConversation: {
+        events: {
+          register: (def: typeof definition) => {
+            definition = def
+            return () => {}
+          },
+        },
+      },
+    } as never
+    const onTriggered = vi.fn()
+    const dispose = registerTriggerListener(ctx, onTriggered)
+    await new Promise((resolve) => setTimeout(resolve, 0)) // 过初始基线（armed=true）
+
+    const callEvent = call('c1', 'jenkins_build_trigger')
+    expect(definition?.match(callEvent)).toEqual({ id: 'c1', role: 'start' })
+    const state = definition!.start({}, { id: 'c1', role: 'start', event: callEvent }, undefined)
+    expect(state).toEqual({ callId: 'c1', name: 'jenkins_build_trigger' })
+
+    const resultEvent = result('c1')
+    expect(definition?.match(resultEvent)).toEqual({ id: 'c1', role: 'update' })
+    definition!.update({ state }, { id: 'c1', role: 'update', event: resultEvent })
+    expect(onTriggered).toHaveBeenCalledTimes(1)
+    dispose()
   })
 })

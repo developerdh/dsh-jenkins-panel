@@ -15,12 +15,15 @@ import { UNKNOWN_WORKSPACE_ID, type TriggerRegistry } from '../../jenkins/regist
 import {
   SCHEDULE_POLL_DEFAULTS,
   asJson,
+  buildCancelMessage,
   buildScheduleMessage,
   queueIdFromUrl,
   recordTriggered,
+  resolveJobForTrigger,
   resolveJobPath,
   resolveSchedulePollOptions,
   textContent,
+  waitForCancel,
   waitForScheduling,
   type JenkinsToolsDeps,
 } from '../shared.js'
@@ -72,6 +75,41 @@ describe('resolveJobPath（委托 resolver：精确 → 唯一模糊 → 多候�
 
   it('throws a friendly message when nothing matches', async () => {
     await expect(resolveJobPath(clientWith(), '完全不存在')).rejects.toThrow(/未找到/)
+  })
+})
+
+describe('resolveJobForTrigger（解析失败作为正常结果）', () => {
+  it('未找到返回 not_found 与解析文案', async () => {
+    const outcome = await resolveJobForTrigger(clientWith(), 'no-such-job')
+    expect(outcome).toEqual({
+      ok: false,
+      status: 'not_found',
+      message: '未找到任务 "no-such-job"，请核对名称或完整路径',
+      candidates: [],
+    })
+  })
+
+  it('多候选返回 ambiguous，candidates 最多 10 条且 message 保留总数', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      name: 'deploy', fullName: `team${i}/deploy`, displayName: `部署${i}`, url: 'u', color: 'blue',
+    }))
+    const outcome = await resolveJobForTrigger(clientWith({ getAllJobsRecursive: vi.fn(async () => many) }), 'deploy')
+    expect(outcome.ok).toBe(false)
+    if (outcome.ok) return
+    expect(outcome.status).toBe('ambiguous')
+    expect(outcome.candidates).toHaveLength(10)
+    expect(outcome.candidates[0].fullName).toBe('team0/deploy')
+    expect(outcome.message).toContain('有 12 个匹配')
+  })
+
+  it('空 jobName 仍抛错', async () => {
+    await expect(resolveJobForTrigger(clientWith(), '   ')).rejects.toThrow('任务名不能为空')
+  })
+
+  it('唯一命中返回解析身份', async () => {
+    const outcome = await resolveJobForTrigger(clientWith(), 'devops/api-gateway/build')
+    // 完整路径直查依赖 probeJob；假 client 未提供时走树遍历评分（fullName 精确 100）
+    expect(outcome).toEqual({ ok: true, fullName: 'devops/api-gateway/build', displayName: '网关构建' })
   })
 })
 
@@ -261,6 +299,98 @@ describe('waitForScheduling（调度确认轮询）', () => {
       .toBe('触发请求已被接受，但响应未提供队列位置，无法确认调度结果')
     expect(buildScheduleMessage({ ...base, action: '重试', result: { status: 'unknown', cause: 'poll-error', error: 'boom' } }))
       .toBe('重试请求已被接受，但轮询队列状态失败：boom')
+  })
+})
+
+describe('waitForCancel（取消后轮询构建状态）', () => {
+  function fakeClock() {
+    let t = 0
+    const sleeps: number[] = []
+    return {
+      sleeps,
+      now: () => t,
+      sleep: async (ms: number) => {
+        sleeps.push(ms)
+        t += ms
+      },
+    }
+  }
+  const info = (over: Record<string, unknown> = {}) => ({ number: 5, url: 'u', building: true, ...over }) as never
+
+  it('首轮（2 秒）看到 ABORTED → canceled 立即返回', async () => {
+    const clock = fakeClock()
+    const getBuildStatus = vi.fn(async () => info({ building: false, result: 'ABORTED' }))
+    const result = await waitForCancel({ getBuildStatus } as unknown as Pick<JenkinsClient, 'getBuildStatus'>, 'project/deploy', 5, clock)
+    expect(result).toEqual({ status: 'canceled' })
+    expect(clock.sleeps).toEqual([2_000])
+    expect(getBuildStatus).toHaveBeenCalledWith('project/deploy', 5, 5_000)
+  })
+
+  it('前几轮仍在运行（含 result: null），确认 ABORTED 后立即返回', async () => {
+    const clock = fakeClock()
+    const getBuildStatus = vi.fn()
+      .mockResolvedValueOnce(info({ building: true, result: null }))
+      .mockResolvedValueOnce(info({ building: false, result: 'ABORTED' }))
+    const result = await waitForCancel({ getBuildStatus } as unknown as Pick<JenkinsClient, 'getBuildStatus'>, 'project/deploy', 5, clock)
+    expect(result).toEqual({ status: 'canceled' })
+    expect(clock.sleeps).toEqual([2_000, 2_000])
+    expect(getBuildStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('停止生效前已结束（SUCCESS）→ finished 带 result', async () => {
+    const clock = fakeClock()
+    const getBuildStatus = vi.fn(async () => info({ building: false, result: 'SUCCESS' }))
+    const result = await waitForCancel({ getBuildStatus } as unknown as Pick<JenkinsClient, 'getBuildStatus'>, 'project/deploy', 5, clock)
+    expect(result).toEqual({ status: 'finished', result: 'SUCCESS' })
+  })
+
+  it('始终运行 → 到 60 秒上限返回 timeout', async () => {
+    const clock = fakeClock()
+    const getBuildStatus = vi.fn(async () => info())
+    const result = await waitForCancel({ getBuildStatus } as unknown as Pick<JenkinsClient, 'getBuildStatus'>, 'project/deploy', 5, clock)
+    expect(result).toEqual({ status: 'timeout' })
+    expect(clock.sleeps.reduce((a, b) => a + b, 0)).toBe(60_000)
+    expect(getBuildStatus.mock.calls.length).toBeLessThanOrEqual(30)
+  })
+
+  it('401/403 立即 unknown；瞬时失败预算内重试后成功', async () => {
+    const clock = fakeClock()
+    const auth = vi.fn(async () => {
+      throw new JenkinsApiError('forbidden', '权限不足：当前用户无此操作权限', 403)
+    })
+    const unknown = await waitForCancel({ getBuildStatus: auth } as unknown as Pick<JenkinsClient, 'getBuildStatus'>, 'project/deploy', 5, clock)
+    expect(unknown).toEqual({ status: 'unknown', error: '权限不足：当前用户无此操作权限' })
+    expect(auth).toHaveBeenCalledTimes(1)
+
+    const clock2 = fakeClock()
+    const flaky = vi.fn()
+      .mockRejectedValueOnce(new JenkinsApiError('server-error', 'Jenkins 服务器内部错误，稍后重试', 500))
+      .mockRejectedValueOnce(new JenkinsApiError('network', '无法连接：检查 URL/网络/防火墙'))
+      .mockResolvedValueOnce(info({ building: false, result: 'ABORTED' }))
+    const result = await waitForCancel({ getBuildStatus: flaky } as unknown as Pick<JenkinsClient, 'getBuildStatus'>, 'project/deploy', 5, clock2)
+    expect(result).toEqual({ status: 'canceled' })
+    expect(flaky).toHaveBeenCalledTimes(3)
+  })
+
+  it('预算内持续失败 → unknown（保留错误原因）', async () => {
+    const clock = fakeClock()
+    const getBuildStatus = vi.fn(async () => {
+      throw new JenkinsApiError('server-error', 'Jenkins 服务器内部错误，稍后重试', 500)
+    })
+    const result = await waitForCancel({ getBuildStatus } as unknown as Pick<JenkinsClient, 'getBuildStatus'>, 'project/deploy', 5, clock)
+    expect(result).toEqual({ status: 'unknown', error: 'Jenkins 服务器内部错误，稍后重试' })
+  })
+
+  it('buildCancelMessage：各状态事实性文案', () => {
+    const base = { jobName: 'project/deploy', connection: 'prod', buildNumber: 5, waitMs: 60_000 }
+    expect(buildCancelMessage({ ...base, result: { status: 'canceled' } }))
+      .toBe('已确认停止：project/deploy #5（连接 prod）')
+    expect(buildCancelMessage({ ...base, result: { status: 'finished', result: 'SUCCESS' } }))
+      .toBe('构建在停止生效前已结束：project/deploy #5（result=SUCCESS）')
+    expect(buildCancelMessage({ ...base, result: { status: 'timeout' } }))
+      .toBe('已等待 60 秒，已请求停止但构建仍在运行')
+    expect(buildCancelMessage({ ...base, result: { status: 'unknown', error: 'boom' } }))
+      .toBe('停止请求已被接受，但查询构建状态失败：boom')
   })
 })
 

@@ -251,6 +251,95 @@ export class TriggerRegistry {
     return record
   }
 
+  /**
+   * 触发确认进入执行：补 buildNumber 并把 queued 推为 running。
+   * 幂等且不回退：已有 buildNumber 不覆盖；注册表轮询已推进到 running/终态时不回退状态。
+   */
+  async markScheduled(id: string, buildNumber: number): Promise<TriggerRecord | undefined> {
+    const record = this.records.find((r) => r.id === id)
+    if (!record) return undefined
+    let changed = false
+    if (record.buildNumber == null) {
+      record.buildNumber = buildNumber
+      changed = true
+    }
+    if (record.status === 'queued') {
+      record.status = 'running'
+      changed = true
+    }
+    if (changed) {
+      record.statusUpdatedAt = this.now().getTime()
+      this.dirty = true
+      await this.save()
+    }
+    return record
+  }
+
+  /**
+   * 动作类工具已知构建终态（取消/删除等）：按 connection + jobName + buildNumber 同步记录状态与 rawResult。
+   * 流转到 fail 时按既有规则触发失败自动分析钩子；无匹配记录返回 0。
+   */
+  async syncBuildOutcome(input: {
+    connection: string
+    jobName: string
+    buildNumber: number
+    result: BuildResult
+  }): Promise<number> {
+    const matches = this.records.filter(
+      (r) => r.connection === input.connection && r.jobName === input.jobName && r.buildNumber === input.buildNumber,
+    )
+    if (matches.length === 0) return 0
+    const next = mapBuildResult(input.result, false)
+    let changedCount = 0
+    const transitions: Array<{ record: TriggerRecord; prev: TriggerStatus }> = []
+    for (const record of matches) {
+      const prev = record.status
+      transitions.push({ record, prev })
+      let changed = false
+      if (record.status !== next) {
+        record.status = next
+        changed = true
+      }
+      if (record.rawResult !== input.result) {
+        record.rawResult = input.result
+        changed = true
+      }
+      if (changed) {
+        record.statusUpdatedAt = this.now().getTime()
+        changedCount += 1
+      }
+    }
+    if (changedCount > 0) {
+      this.dirty = true
+      await this.save()
+    }
+    if (next === 'fail' && this.options.onBuildFailed) {
+      for (const { record, prev } of transitions) {
+        if (prev === 'fail') continue
+        try {
+          await this.options.onBuildFailed(record)
+        } catch (err) {
+          this.logger(`[dsh-jenkins-panel] 失败分析回调异常（${record.jobName}#${record.buildNumber ?? '?'}）：${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+    }
+    return changedCount
+  }
+
+  /** 删除构建后移除对应触发记录（按 connection + jobName + buildNumber）；返回移除条数 */
+  async removeByBuild(connection: string, jobName: string, buildNumber: number): Promise<number> {
+    const before = this.records.length
+    this.records = this.records.filter(
+      (r) => !(r.connection === connection && r.jobName === jobName && r.buildNumber === buildNumber),
+    )
+    const removed = before - this.records.length
+    if (removed > 0) {
+      this.dirty = true
+      await this.save()
+    }
+    return removed
+  }
+
   /** triggered.list：按工作区/连接/会话（可选）+ 状态过滤 + 分页；counts 恒为「基础作用域」分布（不受 status 影响） */
   list(query: TriggerListQuery = {}): TriggerListResult {
     let scoped = this.records
