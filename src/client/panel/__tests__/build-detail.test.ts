@@ -23,7 +23,15 @@ import {
   opButtonsFor,
   type BuildDetailEntry,
 } from '../build-detail-view.js'
-import { isErrorLine, isFollowing, logQueryFor, LOG_PAGE_SIZE } from '../build-log-view.js'
+import {
+  BACK_TO_TOP_THRESHOLD,
+  isErrorLine,
+  isFollowing,
+  logQueryFor,
+  LOG_PAGE_SIZE,
+  shouldShowBackToTop,
+  shouldStickLogToBottom,
+} from '../build-log-view.js'
 
 describe('buildStatusDotClass / buildStatusDotTitle（标题头状态点映射）', () => {
   it('queued → queued（黄），building → run（蓝，CSS 自带闪烁）', () => {
@@ -78,6 +86,22 @@ describe('logQueryFor（日志请求参数契约：tail/limit 必带，禁全量
     expect(tail.tail ?? tail.limit).toBeDefined()
     expect(page.tail ?? page.limit).toBeDefined()
     expect(page.limit).toBeDefined()
+  })
+})
+
+describe('日志首次定位与回到顶部（纯函数）', () => {
+  it('已结束构建即使 followOn 被探针关掉（pendingBottom=true）仍吸底；page 模式不吸底', () => {
+    expect(shouldStickLogToBottom({ kind: 'tail' }, true, false)).toBe(true)
+    expect(shouldStickLogToBottom({ kind: 'tail' }, false, true)).toBe(true)
+    expect(shouldStickLogToBottom({ kind: 'tail' }, false, false)).toBe(false)
+    expect(shouldStickLogToBottom({ kind: 'page', start: 0 }, true, true)).toBe(false)
+  })
+
+  it('滚动超过阈值才显示回到顶部按钮', () => {
+    expect(shouldShowBackToTop(0)).toBe(false)
+    expect(shouldShowBackToTop(BACK_TO_TOP_THRESHOLD)).toBe(false)
+    expect(shouldShowBackToTop(BACK_TO_TOP_THRESHOLD + 1)).toBe(true)
+    expect(shouldShowBackToTop(500)).toBe(true)
   })
 })
 

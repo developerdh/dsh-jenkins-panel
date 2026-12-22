@@ -8,6 +8,7 @@
  *   moreData=false 停止；**面板 visible 门控**（0.1.5 起由宿主注入的 visible 布尔），关闭/折叠即停；
  *   「跟随中构建结束」自动翻回「关」，但**用户手动打开的开关不被自动停机覆盖**
  *   （终态构建手动开 → 按钮保持「开」、仅停止轮询，note 据实显示已结束）；
+ * - 初始定位：进入日志（含已结束构建）默认滚到末尾；回到顶部悬浮按钮位于右下角（半透明避免遮挡日志）；
  * - 复制：navigator.clipboard 整段复制（失败静默）；失败高亮：[ERROR]/error 行标红
  *   （`.jenkins_logErr`），行号 `.jenkins_logLn`；
  * - 时间戳：Timestamper 把时间戳写进原始文本（UTC ISO），渲染前经 `localizeLogTimestamp`
@@ -22,6 +23,21 @@ import { localizeLogTimestamp } from './log-time.js'
 
 /** 尾部分页页大小（验收：tail 默认尾部 200 行） */
 export const LOG_PAGE_SIZE = 200
+/** 滚动超过该距离才显示「回到顶部」按钮，避免轻微滚动时闪烁 */
+export const BACK_TO_TOP_THRESHOLD = 24
+
+/** 是否显示回到顶部按钮（纯函数，可单测） */
+export function shouldShowBackToTop(scrollTop: number): boolean {
+  return scrollTop > BACK_TO_TOP_THRESHOLD
+}
+
+/**
+ * 本轮渲染后是否吸底（纯函数，可单测）：tail 模式且「待首次定位」或自动跟随开。
+ * 已结束构建的探针可能先把 followOn 翻关，仍须靠 pendingBottom 保证首次进入滚到末尾。
+ */
+export function shouldStickLogToBottom(view: LogViewMode, pendingBottom: boolean, followOn: boolean): boolean {
+  return view.kind === 'tail' && (pendingBottom || followOn)
+}
 /** 自动跟随轮询间隔（契约 1~2s） */
 const FOLLOW_INTERVAL_MS = 1500
 /** 探针用超大 start：仅取 X-Text-Size 头部（nextStart = 当前日志总字节），不下载内容 */
@@ -86,16 +102,21 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
   const manualEnableRef = useRef(false)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [showBackToTop, setShowBackToTop] = useState(false)
   const logRef = useRef<HTMLPreElement | null>(null)
+  // 首次进入/切回 tail 时下一帧输出渲染后滚到末尾（即使探针已把 followOn 翻关）
+  const pendingBottomRef = useRef(true)
 
 
-  // 构建/连接变化：重置视图为尾部（跟随回到默认开）
+  // 构建/连接变化：重置视图为尾部（跟随回到默认开），并标记首次输出后吸底
   useEffect(() => {
     setOutput(null)
     setError(null)
     setFollowOn(true)
     setStreamMoreData(null)
     manualEnableRef.current = false
+    pendingBottomRef.current = true
+    setShowBackToTop(false)
     setView({ kind: 'tail' })
   }, [connection, jobName, buildNumber])
 
@@ -182,12 +203,23 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
     }
   }, [followActive, connection, jobName, buildNumber, sessionId])
 
-  // 跟随中自动滚到底
+  // 日志输出变化后：tail 模式首次进入或跟随中自动滚到底；同步回到顶部按钮显隐
   useEffect(() => {
-    if (followOn && logRef.current) {
-      logRef.current.scrollTop = logRef.current.scrollHeight
+    const el = logRef.current
+    if (!el) return
+    if (shouldStickLogToBottom(view, pendingBottomRef.current, followOn)) {
+      el.scrollTop = el.scrollHeight
+      pendingBottomRef.current = false
     }
-  }, [output, followOn])
+    setShowBackToTop(shouldShowBackToTop(el.scrollTop))
+  }, [output, view, followOn])
+
+  const scrollLogToTop = () => {
+    const el = logRef.current
+    if (!el) return
+    pendingBottomRef.current = false
+    el.scrollTo({ top: 0, behavior: 'smooth' })
+  }
 
   const totalLines = output?.totalLines ?? 0
   // 剥离路由追加的分页提示行（`…（日志共 N 行…）`——面板有独立 note，不渲染进日志）
@@ -219,7 +251,8 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
     } else {
       manualEnableRef.current = true // 用户显式打开：探针发现终态时尊重开关，不自动翻回「关」
       setFollowOn(true)
-      setView({ kind: 'tail' }) // 跟随只在尾部有意义
+      pendingBottomRef.current = true // 跟随只在尾部有意义，切回 tail 时回到底部
+      setView({ kind: 'tail' })
     }
   }
 
@@ -266,14 +299,31 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
         )}
         {hasTimestamps && '（时间戳按本地时区显示）'}
       </div>
-      <pre className="jenkins_log" ref={logRef}>
-        {displayLines.map((line, i) => (
-          <div key={i} className={isErrorLine(line) ? 'jenkins_logLine jenkins_logErr' : 'jenkins_logLine'}>
-            <span className="jenkins_logLn">{lineBase + i + 1}</span>
-            {line || ' '}
-          </div>
-        ))}
-      </pre>
+      <div className="jenkins_logBox">
+        <pre
+          className="jenkins_log"
+          ref={logRef}
+          onScroll={(event) => setShowBackToTop(shouldShowBackToTop(event.currentTarget.scrollTop))}
+        >
+          {displayLines.map((line, i) => (
+            <div key={i} className={isErrorLine(line) ? 'jenkins_logLine jenkins_logErr' : 'jenkins_logLine'}>
+              <span className="jenkins_logLn">{lineBase + i + 1}</span>
+              {line || ' '}
+            </div>
+          ))}
+        </pre>
+        {showBackToTop && (
+          <button
+            type="button"
+            className="jenkins_backTop"
+            onClick={scrollLogToTop}
+            aria-label="回到日志顶部"
+            title="回到日志顶部"
+          >
+            ↑
+          </button>
+        )}
+      </div>
       {/* 操作按钮移到日志框下方（用户 V10 反馈），仍居右展示 */}
       <div className="jenkins_toolbar">
         <button type="button" className="jenkins_pillBtn" onClick={() => setReload((n) => n + 1)}>
@@ -287,7 +337,14 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
             <button type="button" className="jenkins_pillBtn" onClick={() => setView((v) => (v.kind === 'page' ? { kind: 'page', start: Math.min(Math.max(0, totalLines - LOG_PAGE_SIZE), v.start + LOG_PAGE_SIZE) } : v))}>
               更新 ▶
             </button>
-            <button type="button" className="jenkins_pillBtn" onClick={() => setView({ kind: 'tail' })}>
+            <button
+              type="button"
+              className="jenkins_pillBtn"
+              onClick={() => {
+                pendingBottomRef.current = true
+                setView({ kind: 'tail' })
+              }}
+            >
               回到尾部
             </button>
           </>
