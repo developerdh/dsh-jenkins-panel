@@ -879,7 +879,7 @@ body[data-ds-dark-theme] {
   font-size: 12px;
   font-family: inherit;
   line-height: 1.4;
-  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease;
+  transition: border-color 0.12s ease, color 0.12s ease, background 0.12s ease, opacity 0.12s ease;
 }
 
 .jenkins_pillBtn:hover:not(:disabled) {
@@ -973,12 +973,19 @@ body[data-ds-dark-theme] {
   scrollbar-color: var(--dsh-scroll-thumb) transparent;
 }
 
-/* 回到日志顶部：右下角圆形悬浮按钮，半透明避免遮挡日志 */
-.jenkins_backTop {
+/* 日志滚动悬浮按钮组：右下角垂直堆叠，半透明避免遮挡日志 */
+.jenkins_scrollBtns {
   position: absolute;
   right: 20px;
   bottom: 14px;
   z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 单个圆形悬浮按钮：↑ 回到顶部、↓ 回到底部 */
+.jenkins_scrollBtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -997,7 +1004,7 @@ body[data-ds-dark-theme] {
   transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
 
-.jenkins_backTop:hover {
+.jenkins_scrollBtn:hover {
   opacity: 1;
   background: var(--dsh-bg-elev);
   color: var(--dsh-text);

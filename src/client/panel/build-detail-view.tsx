@@ -525,10 +525,12 @@ export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDel
       {pane(
         'log',
         <BuildLogView
+          key={`${connection}\u0000${jobName}\u0000${buildNumber ?? ''}`}
           connection={connection}
           jobName={jobName}
           buildNumber={buildNumber}
           queued={queued}
+          building={building}
           sessionId={sessionId}
           visible={visible && tab === 'log'}
           buildUrl={info?.url}

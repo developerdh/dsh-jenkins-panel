@@ -38,9 +38,9 @@
 状态使用当前窗口 `{ start, lines, totalLines }` 而不是页码乘法：
 
 - 末页：请求 `tail=200`，`start = max(0, totalLines - lines.length)`；
-- 上一页：`start' = max(0, start - 200)`，请求 `{ start: start', limit: 200 }`；`start === 0` 禁用；
+- 上一页：`start' = max(0, start - 200)`，`limit' = min(200, start)`，请求 `{ start: start', limit: limit' }`；`start === 0` 禁用；
 - 下一页：`start' = start + lines.length`（即当前窗口末尾），请求 `{ start: start', limit: 200 }`；`start' >= totalLines`（快照）禁用；
-- 首页可能不足 200（总量 450 时末页 250–449、上一页 50–249、首页 0–49）；固定总量下每页内容由 `start/limit` 唯一决定；
+- 首页可能不足 200（总量 450 时末页 251–450、上一页 51–250、首页 1–50；总量 847 时末页 648–847，逐页向前为 448–647、248–447、48–247，首页按剩余行数截断为 1–47）；固定总量下每页内容由窗口边界唯一决定；
 - 分页提示使用行范围 `第 start+1–start+lines.length 行 / 共 totalLines 行`，不展示页码；
 - 纯函数导出：末页计算、上下页目标与禁用判定、提示文案、滚动锚点判定，单测直接覆盖。
 
@@ -74,6 +74,7 @@
 
 - 包裹层 `.jenkins_logBox` 定位两个右下角半透明圆按钮（`opacity: 0.65`，hover 为 1）：`↑` 回到顶部、`↓` 回到底部，垂直堆叠；
 - `↑` 显示条件：可滚动且 `scrollTop > 24`；`↓`：可滚动且 `scrollHeight - scrollTop - clientHeight > 24`；均只滚动当前内容，不切换视图/不恢复跟随；
+- 构建中 tail 下用户上滚或点 `↑` 使距底部超过 24px 后暂停自动吸底（不改 `followOn`、不打断追加），回到 24px 内或重开跟随后恢复；
 - 纯函数 `shouldShowScrollButton({scrollTop, clientHeight, scrollHeight}, edge)` 统一判定并单测。
 
 ## Risks / Trade-offs
