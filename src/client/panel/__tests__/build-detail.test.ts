@@ -24,13 +24,28 @@ import {
   type BuildDetailEntry,
 } from '../build-detail-view.js'
 import {
-  BACK_TO_TOP_THRESHOLD,
+  appendLogChunk,
+  canNextPage,
+  canPrevPage,
+  displayedLogView,
   isErrorLine,
   isFollowing,
-  logQueryFor,
+  isLastPage,
+  isNearLogBottom,
+  LAST_PAGE_ANCHOR,
+  lastPageStart,
   LOG_PAGE_SIZE,
-  shouldShowBackToTop,
-  shouldStickLogToBottom,
+  logQueryFor,
+  nextPageStart,
+  pageRangeText,
+  phaseOf,
+  prevPageLimit,
+  prevPageStart,
+  SCROLL_EDGE_THRESHOLD,
+  shouldShowScrollButton,
+  shouldStickOnAppend,
+  splitLogLines,
+  stripLogHint,
 } from '../build-log-view.js'
 
 describe('buildStatusDotClass / buildStatusDotTitle（标题头状态点映射）', () => {
@@ -78,6 +93,11 @@ describe('logQueryFor（日志请求参数契约：tail/limit 必带，禁全量
 
   it('page mode always carries start + limit', () => {
     expect(logQueryFor({ kind: 'page', start: 400 }, { buildNumber: 3 })).toEqual({ buildNumber: 3, start: 400, limit: LOG_PAGE_SIZE })
+    expect(logQueryFor({ kind: 'page', start: 0, limit: 47 }, { buildNumber: 3 })).toEqual({ buildNumber: 3, start: 0, limit: 47 })
+  })
+
+  it('last-page anchor requests tail snapshot', () => {
+    expect(logQueryFor({ kind: 'page', start: LAST_PAGE_ANCHOR }, { buildNumber: 3 })).toEqual({ buildNumber: 3, tail: LOG_PAGE_SIZE })
   })
 
   it('never omits both tail and limit (red line: no unbounded fetch)', () => {
@@ -89,19 +109,198 @@ describe('logQueryFor（日志请求参数契约：tail/limit 必带，禁全量
   })
 })
 
-describe('日志首次定位与回到顶部（纯函数）', () => {
-  it('已结束构建即使 followOn 被探针关掉（pendingBottom=true）仍吸底；page 模式不吸底', () => {
-    expect(shouldStickLogToBottom({ kind: 'tail' }, true, false)).toBe(true)
-    expect(shouldStickLogToBottom({ kind: 'tail' }, false, true)).toBe(true)
-    expect(shouldStickLogToBottom({ kind: 'tail' }, false, false)).toBe(false)
-    expect(shouldStickLogToBottom({ kind: 'page', start: 0 }, true, true)).toBe(false)
+describe('phaseOf（阶段派生：排队 > 构建中 > 结束）', () => {
+  it('maps queued/building to phases', () => {
+    expect(phaseOf(true, false)).toBe('queued')
+    expect(phaseOf(true, true)).toBe('queued')
+    expect(phaseOf(false, true)).toBe('running')
+    expect(phaseOf(false, false)).toBe('ended')
+  })
+})
+
+describe('分页窗口纯函数（从末尾向前 200 行）', () => {
+  it('450 行：末页 251–450，上一页依次 51–250、1–50，下一页回 251–450', () => {
+    const total = 450
+    const count = 200
+    const last = lastPageStart(total, count)
+    expect(last).toBe(250)
+    expect(pageRangeText(last, count, total)).toBe('第 251–450 行 / 共 450 行')
+    expect(isLastPage(last, count, total)).toBe(true)
+    expect(canPrevPage(last)).toBe(true)
+    expect(canNextPage(last, count, total)).toBe(false)
+
+    const p2 = prevPageStart(last)
+    expect(p2).toBe(50)
+    expect(pageRangeText(p2, count, total)).toBe('第 51–250 行 / 共 450 行')
+    expect(isLastPage(p2, count, total)).toBe(false)
+    expect(canNextPage(p2, count, total)).toBe(true)
+    expect(nextPageStart(p2, count)).toBe(250)
+
+    const p1 = prevPageStart(p2)
+    expect(p1).toBe(0)
+    expect(canPrevPage(p1)).toBe(false)
+    expect(isLastPage(p1, count, total)).toBe(false)
+
+    const back1 = nextPageStart(p1, 50)
+    expect(back1).toBe(50)
+    expect(pageRangeText(back1, count, total)).toBe('第 51–250 行 / 共 450 行')
+    expect(nextPageStart(back1, count)).toBe(250)
   })
 
-  it('滚动超过阈值才显示回到顶部按钮', () => {
-    expect(shouldShowBackToTop(0)).toBe(false)
-    expect(shouldShowBackToTop(BACK_TO_TOP_THRESHOLD)).toBe(false)
-    expect(shouldShowBackToTop(BACK_TO_TOP_THRESHOLD + 1)).toBe(true)
-    expect(shouldShowBackToTop(500)).toBe(true)
+  it('120 行：唯一一页 1–120，三个导航均禁用', () => {
+    const start = lastPageStart(120, 120)
+    expect(start).toBe(0)
+    expect(pageRangeText(start, 120, 120)).toBe('第 1–120 行 / 共 120 行')
+    expect(canPrevPage(start)).toBe(false)
+    expect(canNextPage(start, 120, 120)).toBe(false)
+    expect(isLastPage(start, 120, 120)).toBe(true)
+  })
+
+  it('200 行整页：单页且无下一页', () => {
+    const start = lastPageStart(200, 200)
+    expect(start).toBe(0)
+    expect(canPrevPage(start)).toBe(false)
+    expect(canNextPage(start, 200, 200)).toBe(false)
+    expect(isLastPage(start, 200, 200)).toBe(true)
+  })
+
+  it('847 行（非 200 整倍）：首页按剩余行数截断为 1–47，且与下一页互为逆操作', () => {
+    const total = 847
+    const count = 200
+    const last = lastPageStart(total, count)
+    expect(last).toBe(647)
+    expect(pageRangeText(last, count, total)).toBe('第 648–847 行 / 共 847 行')
+
+    const p2 = prevPageStart(last)
+    expect(p2).toBe(447)
+    const p3 = prevPageStart(p2)
+    expect(p3).toBe(247)
+    const p4 = prevPageStart(p3)
+    expect(p4).toBe(47)
+    expect(pageRangeText(p4, count, total)).toBe('第 48–247 行 / 共 847 行')
+
+    // 再翻上一页：起点 0，行数截断为 47（不是 200，避免 48–200 与当前页重叠）
+    const p1 = prevPageStart(p4)
+    const p1Limit = prevPageLimit(p4)
+    expect(p1).toBe(0)
+    expect(p1Limit).toBe(47)
+    expect(pageRangeText(p1, p1Limit, total)).toBe('第 1–47 行 / 共 847 行')
+    expect(isLastPage(p1, p1Limit, total)).toBe(false)
+    expect(canPrevPage(p1)).toBe(false)
+    expect(canNextPage(p1, p1Limit, total)).toBe(true)
+
+    // 下一页从首页末尾回到第 48–247 行
+    expect(nextPageStart(p1, p1Limit)).toBe(47)
+  })
+
+  it('prevPageLimit：非首页为 200，首页按起点截断', () => {
+    expect(prevPageLimit(647)).toBe(200)
+    expect(prevPageLimit(250)).toBe(200)
+    expect(prevPageLimit(47)).toBe(47)
+    expect(prevPageLimit(0)).toBe(0)
+  })
+})
+
+describe('displayedLogView（切换加载期间沿用旧视图解释旧内容）', () => {
+  it('新视图数据未落地时返回已加载视图，落地后返回当前视图', () => {
+    const oldView = { kind: 'page' as const, start: 47, limit: 200 }
+    const newView = { kind: 'page' as const, start: 0, limit: 47 }
+    expect(displayedLogView(newView, 'page:47:200', 'page:0:47', oldView)).toEqual(oldView)
+    expect(displayedLogView(newView, 'page:0:47', 'page:0:47', oldView)).toEqual(newView)
+    expect(displayedLogView(newView, null, 'page:0:47', null)).toEqual(newView)
+  })
+})
+
+describe('stripLogHint / splitLogLines（分页提示剥离与行数口径）', () => {
+  it('strips route pagination hint line', () => {
+    const log = 'l1\nl2\n…（日志共 500 行，已显示 2 行；可用 start/limit 分页查看更多）'
+    expect(stripLogHint(log)).toBe('l1\nl2')
+    expect(splitLogLines(log)).toEqual(['l1', 'l2'])
+  })
+
+  it('drops trailing newline empty line', () => {
+    expect(splitLogLines('l1\nl2\n')).toEqual(['l1', 'l2'])
+    expect(splitLogLines('l1\nl2')).toEqual(['l1', 'l2'])
+    expect(splitLogLines('')).toEqual([])
+  })
+})
+
+describe('appendLogChunk（增量追加：连续行号与总行数更新）', () => {
+  const base = (totalLines: number, count: number) => {
+    const start = totalLines - count
+    const log = Array.from({ length: count }, (_, i) => `line${start + i + 1}`).join('\n')
+    return { jobName: 'job', buildNumber: 1, log, totalLines }
+  }
+
+  it('初始尾部 200 行（共 500 行）+ 追加 30 行 → 总行数 530、行号连续', () => {
+    const chunk = Array.from({ length: 30 }, (_, i) => `line${501 + i}`).join('\n') + '\n'
+    const out = appendLogChunk(base(500, 200), chunk)
+    expect(out.totalLines).toBe(530)
+    const lines = splitLogLines(out.log)
+    expect(lines).toHaveLength(230)
+    expect(lines[0]).toBe('line301')
+    expect(lines[229]).toBe('line530')
+  })
+
+  it('剥离旧快照分页提示后再追加，不把提示留在日志中间', () => {
+    const prev = {
+      jobName: 'job',
+      buildNumber: 1,
+      log: 'line301\nline302\nline303\n…（日志共 500 行，已显示 3 行；可用 start/limit 分页查看更多）',
+      totalLines: 500,
+    }
+    const out = appendLogChunk(prev, 'line304\n')
+    expect(out.totalLines).toBe(501)
+    expect(out.log).toBe('line301\nline302\nline303\nline304\n')
+  })
+
+  it('空块保持原输出不变', () => {
+    const prev = base(500, 200)
+    expect(appendLogChunk(prev, '')).toBe(prev)
+  })
+})
+
+describe('shouldShowScrollButton（滚动悬浮按钮显隐）', () => {
+  const metrics = (scrollTop: number, clientHeight = 400, scrollHeight = 1000) => ({ scrollTop, clientHeight, scrollHeight })
+
+  it('不可滚动时两个按钮都不显示', () => {
+    const m = { scrollTop: 0, clientHeight: 400, scrollHeight: 400 }
+    expect(shouldShowScrollButton(m, 'top')).toBe(false)
+    expect(shouldShowScrollButton(m, 'bottom')).toBe(false)
+  })
+
+  it('顶部只显示 ↓、底部只显示 ↑、中间两个都显示', () => {
+    expect(shouldShowScrollButton(metrics(0), 'top')).toBe(false)
+    expect(shouldShowScrollButton(metrics(0), 'bottom')).toBe(true)
+    expect(shouldShowScrollButton(metrics(300), 'top')).toBe(true)
+    expect(shouldShowScrollButton(metrics(300), 'bottom')).toBe(true)
+    expect(shouldShowScrollButton(metrics(600), 'top')).toBe(true)
+    expect(shouldShowScrollButton(metrics(600), 'bottom')).toBe(false)
+  })
+
+  it('阈值边界：超过 24 才显示', () => {
+    expect(shouldShowScrollButton(metrics(SCROLL_EDGE_THRESHOLD), 'top')).toBe(false)
+    expect(shouldShowScrollButton(metrics(SCROLL_EDGE_THRESHOLD + 1), 'top')).toBe(true)
+    expect(shouldShowScrollButton(metrics(600 - SCROLL_EDGE_THRESHOLD), 'bottom')).toBe(false)
+    expect(shouldShowScrollButton(metrics(600 - SCROLL_EDGE_THRESHOLD - 1), 'bottom')).toBe(true)
+  })
+})
+
+describe('自动吸底与「回到顶部」互斥（shouldStickOnAppend / isNearLogBottom）', () => {
+  const metrics = (scrollTop: number, clientHeight = 400, scrollHeight = 1000) => ({ scrollTop, clientHeight, scrollHeight })
+
+  it('贴近底部阈值内（含不可滚动）才算贴近底部', () => {
+    expect(isNearLogBottom({ scrollTop: 0, clientHeight: 400, scrollHeight: 400 })).toBe(true)
+    expect(isNearLogBottom(metrics(600))).toBe(true)
+    expect(isNearLogBottom(metrics(600 - SCROLL_EDGE_THRESHOLD))).toBe(true)
+    expect(isNearLogBottom(metrics(600 - SCROLL_EDGE_THRESHOLD - 1))).toBe(false)
+    expect(isNearLogBottom(metrics(0))).toBe(false)
+  })
+
+  it('followOn 仍开但用户上滚/点 ↑ 脱离底部时不再吸底；回到贴近底部或重开跟随后恢复', () => {
+    expect(shouldStickOnAppend(true, true)).toBe(true)
+    expect(shouldStickOnAppend(true, false)).toBe(false)
+    expect(shouldStickOnAppend(false, true)).toBe(false)
   })
 })
 

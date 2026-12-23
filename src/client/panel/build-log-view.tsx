@@ -1,20 +1,24 @@
 /**
  * 构建日志子视图（接口文档 §5 build.log / build.log.stream 契约）
  *
- * - tail/分段：`build.log` 强制 tail/limit（红线：禁全量拉取）；tail 模式默认尾部
- * LOG_PAGE_SIZE=200 行（验收口径）；分段 = start/limit 翻页回看（更早/更新/回到尾部）；
- * - 自动跟随：`build.log.stream` progressiveText 增量续传（1.5s 轮询）——先探针取
- *   X-Text-Size（start=huge 仅取头部，避免全量重拉），再按 nextStart 续传追加，
- *   moreData=false 停止；**面板 visible 门控**（0.1.5 起由宿主注入的 visible 布尔），关闭/折叠即停；
- *   「跟随中构建结束」自动翻回「关」，但**用户手动打开的开关不被自动停机覆盖**
- *   （终态构建手动开 → 按钮保持「开」、仅停止轮询，note 据实显示已结束）；
- * - 初始定位：进入日志（含已结束构建）默认滚到末尾；回到顶部悬浮按钮位于右下角（半透明避免遮挡日志）；
+ * - 阶段派生（`phaseOf`）：排队中空态；构建中默认 tail 实时跟随；已结束直接进入分页模式
+ *   （默认末页、滚到底部，不启动跟随探针）。
+ * - 分页从末尾向前每 200 行切页：末页（`LAST_PAGE_ANCHOR`）用 tail=200，其余页用 start/limit；
+ *   上一页从 `max(0, start-200)` 起取到当前起点（首页不足 200 行时按剩余行数截断，不重叠），
+ *   下一页从当前窗口末尾（`start + lines.length`）取 200 行；首页可能不足 200 行。
+ *   导航以当前窗口与快照 totalLines 判定边界，禁用态由纯函数给出。
+ * - 滚动定位：末页/上一页/回到最后 → 底部；下一页 → 顶部；`回到最后` 已在末页且位于底部时禁用。
+ * - 构建中 tail 保留自动跟随与分段；切分页即暂停跟随（不追加）；`实时查看` 切回 tail 并恢复追加。
+ * - 自动跟随：`build.log.stream` progressiveText（1.5s 轮询）；探针取 X-Text-Size（start=huge 只取头部），
+ *   字节游标保存在 ref——隐藏/切走暂停但保留游标，恢复后从游标续传补齐；刷新或实时查看重载尾部时
+ *   重置游标并以新快照整体替换，避免重复堆叠；追加经 `appendLogChunk` 同步更新总行数。
+ * - 右下角双半透明悬浮按钮：`↑` 回到顶部（scrollTop > 24）、`↓` 回到底部（距底部 > 24），
+ *   仅在可滚动时按条件显示；只滚动当前内容，不切换视图/不恢复跟随；构建中 tail 下用户上滚
+ *   或点 `↑` 离开底部后暂停自动吸底（不改 followOn），回到底部附近后恢复吸底。
  * - 复制：navigator.clipboard 整段复制（失败静默）；失败高亮：[ERROR]/error 行标红
- *   （`.jenkins_logErr`），行号 `.jenkins_logLn`；
- * - 时间戳：Timestamper 把时间戳写进原始文本（UTC ISO），渲染前经 `localizeLogTimestamp`
- *   转本地时区，与 Jenkins 控制台一致；展示与复制同源（用户报障：两边差 8 小时）。
+ *   （`.jenkins_logErr`），行号 `.jenkins_logLn`；时间戳经 `localizeLogTimestamp` 转本地时区。
  *
- * 日志请求契约 `logQueryFor` 为纯函数，可单测（tail 必带 tail；page 必带 start+limit）。
+ * 纯函数（阶段、分页窗口、滚动按钮、追加计数、请求契约）均导出可单测。
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
@@ -23,47 +27,168 @@ import { localizeLogTimestamp } from './log-time.js'
 
 /** 尾部分页页大小（验收：tail 默认尾部 200 行） */
 export const LOG_PAGE_SIZE = 200
-/** 滚动超过该距离才显示「回到顶部」按钮，避免轻微滚动时闪烁 */
-export const BACK_TO_TOP_THRESHOLD = 24
+/** 滚动距边缘超过该阈值才显示对应悬浮按钮，避免轻微滚动时闪烁 */
+export const SCROLL_EDGE_THRESHOLD = 24
+/** 分页模式末页哨兵：以最新尾部快照加载，落地后再推导具体 start */
+export const LAST_PAGE_ANCHOR = -1
 
-/** 是否显示回到顶部按钮（纯函数，可单测） */
-export function shouldShowBackToTop(scrollTop: number): boolean {
-  return scrollTop > BACK_TO_TOP_THRESHOLD
-}
-
-/**
- * 本轮渲染后是否吸底（纯函数，可单测）：tail 模式且「待首次定位」或自动跟随开。
- * 已结束构建的探针可能先把 followOn 翻关，仍须靠 pendingBottom 保证首次进入滚到末尾。
- */
-export function shouldStickLogToBottom(view: LogViewMode, pendingBottom: boolean, followOn: boolean): boolean {
-  return view.kind === 'tail' && (pendingBottom || followOn)
-}
 /** 自动跟随轮询间隔（契约 1~2s） */
 const FOLLOW_INTERVAL_MS = 1500
 /** 探针用超大 start：仅取 X-Text-Size 头部（nextStart = 当前日志总字节），不下载内容 */
 const PROBE_START = Number.MAX_SAFE_INTEGER
 
-export type LogViewMode = { kind: 'tail' } | { kind: 'page'; start: number }
+export type LogPhase = 'queued' | 'running' | 'ended'
+export type LogViewMode =
+  | { kind: 'tail' }
+  | { kind: 'page'; start: number; limit?: number }
+export type ScrollEdge = 'top' | 'bottom'
+export interface ScrollMetrics {
+  scrollTop: number
+  clientHeight: number
+  scrollHeight: number
+}
+
+/** 构建阶段（纯函数）：排队 > 构建中 > 已结束 */
+export function phaseOf(queued: boolean, building: boolean): LogPhase {
+  if (queued) return 'queued'
+  return building ? 'running' : 'ended'
+}
+
+/**
+ * 滚动悬浮按钮显隐（纯函数）：不可滚动时都不显示；`top` 在 scrollTop > 24 时显示，
+ * `bottom` 在距底部 > 24px 时显示。
+ */
+export function shouldShowScrollButton(metrics: ScrollMetrics, edge: ScrollEdge): boolean {
+  const { scrollTop, clientHeight, scrollHeight } = metrics
+  if (scrollHeight - clientHeight <= 0) return false
+  if (edge === 'top') return scrollTop > SCROLL_EDGE_THRESHOLD
+  return scrollHeight - scrollTop - clientHeight > SCROLL_EDGE_THRESHOLD
+}
+
+/** 当前是否贴近底部（纯函数）：不可滚动视为贴近底部 */
+export function isNearLogBottom(metrics: ScrollMetrics): boolean {
+  return metrics.scrollHeight - metrics.clientHeight - metrics.scrollTop <= SCROLL_EDGE_THRESHOLD
+}
+
+/**
+ * 增量输出落地时是否自动吸底（纯函数）：跟随开关开 **且** 当前贴近底部（stickToBottom）。
+ * 用户上滚或点击 `↑` 离开底部后仅暂停吸底，不关闭 followOn、不打断流式追加，避免把用户强行拉回底部。
+ */
+export function shouldStickOnAppend(followOn: boolean, stickToBottom: boolean): boolean {
+  return followOn && stickToBottom
+}
 
 /**
  * 是否实际处于跟随（纯函数）：跟随开关开 **且** 流式接口未报告结束。
- * streamMoreData = null（尚未探测）按进行中处理——运行中构建本就应显示「构建进行中」；
+ * 仅构建中 tail 视图会消费；`streamMoreData = null`（尚未探测）按进行中处理，
  * false = 构建已结束（探针/续传 moreData=false），此时即使按钮为「开」也不再声称进行中。
  */
 export function isFollowing(followOn: boolean, streamMoreData: boolean | null | undefined): boolean {
   return followOn && streamMoreData !== false
 }
 
-/** 日志请求契约（纯函数）：tail 模式必带 tail；page 模式必带 start+limit（红线：禁全量） */
-export function logQueryFor(
+/** 日志请求契约（纯函数）：末页/tail 必带 tail；具体页必带 start+limit（红线：禁全量） */export function logQueryFor(
   mode: LogViewMode,
   opts: { buildNumber?: number; pageSize?: number } = {},
 ): { buildNumber?: number; tail?: number; start?: number; limit?: number } {
   const pageSize = opts.pageSize ?? LOG_PAGE_SIZE
-  if (mode.kind === 'page') {
-    return { buildNumber: opts.buildNumber, start: mode.start, limit: pageSize }
+  if (mode.kind === 'page' && mode.start !== LAST_PAGE_ANCHOR) {
+    return { buildNumber: opts.buildNumber, start: mode.start, limit: mode.limit ?? pageSize }
   }
   return { buildNumber: opts.buildNumber, tail: pageSize }
+}
+
+/** 末页窗口起点（纯函数）：totalLines 中取尾部 lineCount 行后的 0 基 start */
+export function lastPageStart(totalLines: number, lineCount: number): number {
+  return Math.max(0, totalLines - lineCount)
+}
+
+/** 上一页起点（纯函数）：从当前窗口向前取一页为 0 时即首页 */
+export function prevPageStart(start: number, pageSize = LOG_PAGE_SIZE): number {
+  return Math.max(0, start - pageSize)
+}
+
+/**
+ * 上一页行数（纯函数）：上一页起点到当前窗口起点之间的行数，首页不足 200 行时按剩余行数截断
+ * （避免首页多取内容与当前页重叠，如总 847 行从第 48–247 行翻上一页应为第 1–47 行）。
+ */
+export function prevPageLimit(start: number, pageSize = LOG_PAGE_SIZE): number {
+  return Math.min(pageSize, Math.max(0, start))
+}
+
+/** 下一页起点（纯函数）：当前窗口末尾（start + 当前行数） */
+export function nextPageStart(start: number, lineCount: number): number {
+  return start + lineCount
+}
+
+/** 是否可翻上一页（纯函数） */
+export function canPrevPage(start: number): boolean {
+  return start > 0
+}
+
+/** 是否可翻下一页（纯函数）：已达快照总行数时禁用 */
+export function canNextPage(start: number, lineCount: number, totalLines: number): boolean {
+  return lineCount > 0 && start + lineCount < totalLines
+}
+
+/** 当前窗口是否已是最后一页（纯函数） */
+export function isLastPage(start: number, lineCount: number, totalLines: number): boolean {
+  return lineCount <= 0 || start + lineCount >= totalLines
+}
+
+/** 分页提示文案（纯函数）：行范围，不展示页码/总页数 */
+export function pageRangeText(start: number, lineCount: number, totalLines: number): string {
+  if (lineCount <= 0) return `共 ${totalLines} 行`
+  return `第 ${start + 1}–${start + lineCount} 行 / 共 ${totalLines} 行`
+}
+
+/**
+ * 当前应展示的视图（纯函数）：视图切换后新数据未落地前，仍按旧视图渲染旧快照，
+ * 避免用新页边界（如首页 start=0）去解释旧内容而产生「先显示 1–200 再变 1–47」的跳变。
+ */
+export function displayedLogView(
+  current: LogViewMode,
+  loadedKey: string | null,
+  currentKey: string,
+  loadedView: LogViewMode | null,
+): LogViewMode {
+  return loadedKey !== currentKey && loadedView ? loadedView : current
+}
+
+/** 剥离路由追加的分页提示后缀（`\n…（日志共 N 行…）`），面板有独立 note 不渲染进日志 */
+export function stripLogHint(log: string): string {
+  const mark = '\n…（日志共'
+  const idx = log.lastIndexOf(mark)
+  if (idx >= 0) return log.slice(0, idx)
+  if (log.startsWith('…（日志共')) return ''
+  return log
+}
+
+/** 日志文本 → 展示行（剥离分页提示与末尾换行产生的空串，与 getBuildLog 行数口径一致） */
+export function splitLogLines(log: string): string[] {
+  const stripped = stripLogHint(log)
+  if (stripped === '') return []
+  const lines = stripped.split('\n')
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
+  return lines
+}
+
+/**
+ * 增量追加日志块（纯函数）：剥离旧快照可能带的分页提示后拼接（必要时补换行分隔），
+ * 并同步递增 totalLines，使行号与总行数提示保持连续准确。
+ */
+export function appendLogChunk(prev: LogOutput, chunk: string): LogOutput {
+  if (!chunk) return prev
+  const base = stripLogHint(prev.log)
+  const sep = base !== '' && !base.endsWith('\n') && !chunk.startsWith('\n') ? '\n' : ''
+  const newlines = (chunk.match(/\n/g) ?? []).length
+  const added = newlines + (chunk.endsWith('\n') ? 0 : 1)
+  return { ...prev, log: base + sep + chunk, totalLines: prev.totalLines + added }
+}
+
+/** [ERROR]/error 行 → 失败高亮（纯函数，可单测） */
+export function isErrorLine(line: string): boolean {
+  return /\[ERROR\]|error/i.test(line)
 }
 
 export interface BuildLogViewProps {
@@ -72,8 +197,10 @@ export interface BuildLogViewProps {
   /** 0/排队中 → empty；undefined = 最新构建 */
   buildNumber?: number
   queued: boolean
+  /** 构建中（由 BuildDetailView 的 deriveState 传入；终态直接走分页） */
+  building: boolean
   sessionId?: string
-  /** 面板是否可见（官方右侧栏展开且本页签激活；0.1.5 起由宿主注入，替代原 panelStore.isVisible） */
+  /** 面板是否可见（官方右侧栏展开且本页签激活；由宿主注入，替代原 panelStore.isVisible） */
   visible: boolean
   /** 构建 URL（build.status 的 url，如 …/job/…/1061/；缺省则「完整日志」链接不显示） */
   buildUrl?: string
@@ -84,118 +211,127 @@ export interface BuildLogViewProps {
   errorNotice?: ReactNode
 }
 
-/** [ERROR]/error 行 → 失败高亮（纯函数，可单测） */
-export function isErrorLine(line: string): boolean {
-  return /\[ERROR\]|error/i.test(line)
-}
-
-export function BuildLogView({ connection, jobName, buildNumber, queued, sessionId, visible, buildUrl, errorNotice }: BuildLogViewProps) {
+export function BuildLogView({
+  connection,
+  jobName,
+  buildNumber,
+  queued,
+  building,
+  sessionId,
+  visible,
+  buildUrl,
+  errorNotice,
+}: BuildLogViewProps) {
+  const phase = phaseOf(queued, building)
   const [output, setOutput] = useState<LogOutput | null>(null)
-  const [view, setView] = useState<LogViewMode>({ kind: 'tail' })
+  const [view, setView] = useState<LogViewMode>(() =>
+    phase === 'ended' ? { kind: 'page', start: LAST_PAGE_ANCHOR } : { kind: 'tail' },
+  )
+  const [loading, setLoading] = useState(true)
   const [reload, setReload] = useState(0)
-  // 自动跟随默认开（用户 V7 决策）：仅门控 visible 且非排队；终态构建探针 moreData=false 即自动停。
+  // 自动跟随默认开（仅构建中 tail 生效）；终态不渲染开关也不启动探针
   const [followOn, setFollowOn] = useState(true)
-  // 流式接口最近一次 moreData（null = 尚未探测）：note 文案据实展示，避免「按钮开但构建已结束」误报进行中
+  // 流式接口最近一次 moreData（null = 尚未探测）：note 文案据实展示
   const [streamMoreData, setStreamMoreData] = useState<boolean | null>(null)
-  // 用户手动打开跟随的标记：effect 自动停机不得覆盖用户显式操作——手动打开后首次探针
-  // 发现终态时尊重开关（保持「开」，仅停止轮询）；跟随真正启动后清除，恢复自动停机。
-  const manualEnableRef = useRef(false)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [showBackToTop, setShowBackToTop] = useState(false)
+  const [scrollBtns, setScrollBtns] = useState<{ up: boolean; down: boolean }>({ up: false, down: false })
   const logRef = useRef<HTMLPreElement | null>(null)
-  // 首次进入/切回 tail 时下一帧输出渲染后滚到末尾（即使探针已把 followOn 翻关）
-  const pendingBottomRef = useRef(true)
+  /** 流式字节游标（null = 尚未探测）：隐藏暂停时保留，恢复后从游标续传补齐 */
+  const streamCursorRef = useRef<number | null>(null)
+  /** 下一次输出落地后的滚动锚点（null = 无待应用锚点） */
+  const pendingAnchorRef = useRef<'top' | 'bottom' | null>(phase === 'queued' ? null : 'bottom')
+  /** 当前 output 对应的视图键（用于避免视图切换瞬间把旧内容按新锚点滚动） */
+  const loadedKeyRef = useRef<string | null>(null)
+  /** 当前 output 对应的视图参数（切换加载期间沿用旧视图解释旧内容） */
+  const loadedViewRef = useRef<LogViewMode | null>(null)
+  /** 是否贴近底部（驱动自动吸底；用户上滚/点 ↑ 离开时暂停吸底但不改 followOn） */
+  const stickToBottomRef = useRef(true)
+  /** 平滑回顶途中抑制 onScroll 把吸底状态改回 true（起始几帧仍可能处于底部 24px 阈值内） */
+  const suppressStickRef = useRef(false)
 
+  const viewKey =
+    view.kind === 'tail' ? 'tail' : `page:${view.start}:${view.limit ?? LOG_PAGE_SIZE}`
 
-  // 构建/连接变化：重置视图为尾部（跟随回到默认开），并标记首次输出后吸底
+  // 阶段跃迁：构建结束（或排队转终态）→ 结束即默认末页分页并滚底；若已在分页则保持当前页
+  const prevPhaseRef = useRef<LogPhase>(phase)
   useEffect(() => {
-    setOutput(null)
-    setError(null)
-    setFollowOn(true)
-    setStreamMoreData(null)
-    manualEnableRef.current = false
-    pendingBottomRef.current = true
-    setShowBackToTop(false)
-    setView({ kind: 'tail' })
-  }, [connection, jobName, buildNumber])
+    const prev = prevPhaseRef.current
+    prevPhaseRef.current = phase
+    if (phase === prev) return
+    if (phase === 'ended') {
+      pendingAnchorRef.current = 'bottom'
+      setView((v) => (v.kind === 'tail' ? { kind: 'page', start: LAST_PAGE_ANCHOR } : v))
+      setScrollBtns({ up: false, down: false })
+    } else if (phase === 'running' && prev === 'queued') {
+      pendingAnchorRef.current = 'bottom'
+    }
+  }, [phase])
 
-  // 加载当前视图切片（tail 或 page；排队中跳过；reload = 手动刷新）
+  // 加载当前视图切片（tail 或具体页；末页锚点同样走 tail 快照）。仅 queued 时跳过。
   useEffect(() => {
     if (queued) return
     let cancelled = false
     setError(null)
-    fetchBuildLog(connection, jobName, logQueryFor(view, { buildNumber }), { sessionId })
+    setLoading(true)
+    const key = viewKey
+    const requestView = view
+    fetchBuildLog(connection, jobName, logQueryFor(requestView, { buildNumber }), { sessionId })
       .then((out) => {
-        if (!cancelled) setOutput(out)
+        if (cancelled) return
+        loadedKeyRef.current = key
+        loadedViewRef.current = requestView
+        setOutput(out)
+        setLoading(false)
       })
       .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err))
+        if (cancelled) return
+        setError(err instanceof Error ? err.message : String(err))
+        setLoading(false)
       })
     return () => {
       cancelled = true
     }
-  }, [view, reload, connection, jobName, buildNumber, sessionId, queued])
+  }, [view, viewKey, reload, connection, jobName, buildNumber, sessionId, queued])
 
-  // 自动跟随：探针取字节位 → 增量续传追加；visible/moreData 门控
-  const followActive = followOn && visible && !queued
+  // 自动跟随：仅构建中 tail、可见、开关开且当前快照已载入；切走/隐藏/加载中即停（保留游标）
+  const followActive = phase === 'running' && view.kind === 'tail' && visible && followOn && !loading
   useEffect(() => {
     if (!followActive) return
     let cancelled = false
     let timer: number | undefined
-    let startByte = 0
-
-    // 停止轮询。仅「跟随过程中构建结束」自动翻关（按钮回到「关」）；
-    // 用户刚手动打开时尊重开关状态：保持「开」，只停止本轮轮询（终态无可续传）。
-    const stopPolling = () => {
-      if (manualEnableRef.current) {
-        manualEnableRef.current = false
-        return
-      }
-      setFollowOn(false)
-    }
 
     const tick = async () => {
       if (cancelled) return
       try {
-        const res = await fetchProgressiveLog(connection, jobName, buildNumber, startByte, { sessionId })
+        if (streamCursorRef.current === null) {
+          // 探针：huge start 只拿头部（X-Text-Size），避免全量重拉
+          const probe = await fetchProgressiveLog(connection, jobName, buildNumber, PROBE_START, { sessionId })
+          if (cancelled) return
+          setStreamMoreData(probe.moreData)
+          if (!probe.moreData) {
+            setFollowOn(false)
+            return
+          }
+          streamCursorRef.current = probe.nextStart
+        }
+        const res = await fetchProgressiveLog(connection, jobName, buildNumber, streamCursorRef.current, { sessionId })
         if (cancelled) return
         setStreamMoreData(res.moreData)
         if (res.text) {
-          setOutput((prev) => (prev ? { ...prev, log: prev.log + res.text } : prev))
+          setOutput((prev) => (prev ? appendLogChunk(prev, res.text) : prev))
         }
-        startByte = res.nextStart
-        if (res.moreData) {
-          manualEnableRef.current = false // 跟随真正启动：后续构建结束自动停正常生效
-        } else {
-          stopPolling()
+        streamCursorRef.current = res.nextStart
+        if (!res.moreData) {
+          setFollowOn(false)
           return
         }
       } catch {
-        // 瞬时错误：保持跟随，下一轮重试
+        // 瞬时错误：保留游标，下一轮重试（探针失败时游标仍为 null，下轮重探）
       }
-      timer = window.setTimeout(tick, FOLLOW_INTERVAL_MS)
+      if (!cancelled) timer = window.setTimeout(tick, FOLLOW_INTERVAL_MS)
     }
-
-    // 探针：huge start 只拿头部（X-Text-Size），避免全量重拉
-    const start = async () => {
-      try {
-        const probe = await fetchProgressiveLog(connection, jobName, buildNumber, PROBE_START, { sessionId })
-        if (cancelled) return
-        setStreamMoreData(probe.moreData)
-        startByte = probe.nextStart
-        if (probe.moreData) {
-          manualEnableRef.current = false // 跟随真正启动：后续构建结束自动停正常生效
-        } else {
-          stopPolling()
-          return
-        }
-      } catch {
-        startByte = 0 // 探针失败：退化为从 0 续传（moreData 门控仍生效）
-      }
-      void tick()
-    }
-    void start()
+    void tick()
 
     return () => {
       cancelled = true
@@ -203,40 +339,84 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
     }
   }, [followActive, connection, jobName, buildNumber, sessionId])
 
-  // 日志输出变化后：tail 模式首次进入或跟随中自动滚到底；同步回到顶部按钮显隐
+  const lines = output ? splitLogLines(output.log) : []
+  const totalLines = output?.totalLines ?? 0
+  const activeView = displayedLogView(view, loadedKeyRef.current, viewKey, loadedViewRef.current)
+  const pageStart =
+    activeView.kind === 'page'
+      ? activeView.start === LAST_PAGE_ANCHOR
+        ? lastPageStart(totalLines, lines.length)
+        : activeView.start
+      : 0
+
+  const syncScrollButtons = (el: HTMLElement) => {
+    const metrics: ScrollMetrics = {
+      scrollTop: el.scrollTop,
+      clientHeight: el.clientHeight,
+      scrollHeight: el.scrollHeight,
+    }
+    const up = shouldShowScrollButton(metrics, 'top')
+    const down = shouldShowScrollButton(metrics, 'bottom')
+    setScrollBtns((prev) => (prev.up === up && prev.down === down ? prev : { up, down }))
+  }
+
+  // 输出/视图落地后应用滚动锚点；构建中 tail 跟随开且贴近底部时吸底；同步悬浮按钮显隐
   useEffect(() => {
     const el = logRef.current
-    if (!el) return
-    if (shouldStickLogToBottom(view, pendingBottomRef.current, followOn)) {
+    if (!el || !output) return
+    if (loadedKeyRef.current !== viewKey || loading) return
+    const anchor = pendingAnchorRef.current
+    if (anchor) {
+      pendingAnchorRef.current = null
+      if (anchor === 'bottom') stickToBottomRef.current = true
+      el.scrollTop = anchor === 'bottom' ? el.scrollHeight : 0
+    } else if (phase === 'running' && view.kind === 'tail' && visible && shouldStickOnAppend(followOn, stickToBottomRef.current)) {
       el.scrollTop = el.scrollHeight
-      pendingBottomRef.current = false
     }
-    setShowBackToTop(shouldShowBackToTop(el.scrollTop))
-  }, [output, view, followOn])
+    syncScrollButtons(el)
+  }, [output, viewKey, view, phase, visible, followOn, loading])
+
+  const handleLogScroll = (el: HTMLElement) => {
+    syncScrollButtons(el)
+    if (suppressStickRef.current) {
+      stickToBottomRef.current = false
+      if (el.scrollTop <= SCROLL_EDGE_THRESHOLD) suppressStickRef.current = false
+      return
+    }
+    stickToBottomRef.current = isNearLogBottom({
+      scrollTop: el.scrollTop,
+      clientHeight: el.clientHeight,
+      scrollHeight: el.scrollHeight,
+    })
+  }
 
   const scrollLogToTop = () => {
     const el = logRef.current
-    if (!el) return
-    pendingBottomRef.current = false
-    el.scrollTo({ top: 0, behavior: 'smooth' })
+    if (el) {
+      stickToBottomRef.current = false
+      suppressStickRef.current = true
+      el.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+  const scrollLogToBottom = () => {
+    const el = logRef.current
+    if (el) {
+      suppressStickRef.current = false
+      stickToBottomRef.current = true
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    }
   }
 
-  const totalLines = output?.totalLines ?? 0
-  // 剥离路由追加的分页提示行（`…（日志共 N 行…）`——面板有独立 note，不渲染进日志）
-  const rawLines = (output?.log ?? '').split('\n')
-  const lines = rawLines[rawLines.length - 1]?.startsWith('…（日志共') ? rawLines.slice(0, -1) : rawLines
-  // 时间戳本地化（用户报障：Timestamper 写进文本的是 UTC ISO，Jenkins 页面按本地时区渲染，
-  // 两边差 8 小时/格式不同）：只改行首前缀，展示与复制同源，避免「看到的」和「复制到的」不一致
+  // 时间戳本地化：只改行首前缀，展示与复制同源
   const displayLines = lines.map(localizeLogTimestamp)
-  const hasTimestamps = displayLines.some((line, i) => line !== lines[i])
-  const lineBase = view.kind === 'page' ? view.start : Math.max(0, totalLines - lines.length)
-  // 完整日志链接：构建 URL + /console（如 …/job/…/1061/console）；buildUrl 缺省则无链接
+  const hasTimestamps = lines.some((line, i) => displayLines[i] !== line)
+  const lineBase = activeView.kind === 'page' ? pageStart : Math.max(0, totalLines - lines.length)
   const consoleHref = buildUrl ? `${buildUrl.replace(/\/+$/, '')}/console` : undefined
+  const following = phase === 'running' && activeView.kind === 'tail' && isFollowing(followOn, streamMoreData)
 
   const handleCopy = async () => {
     if (!output) return
     try {
-      // 只复制日志正文（与展示一致：剥离分页提示行、时间戳同样按本地时区）
       await navigator.clipboard.writeText(displayLines.join('\n'))
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
@@ -245,15 +425,66 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
     }
   }
 
+  const handleRefresh = () => {
+    if (loading) return
+    if (view.kind === 'tail') {
+      // 重载尾部快照：重置游标，避免新旧内容重复堆叠
+      streamCursorRef.current = null
+      setStreamMoreData(null)
+      pendingAnchorRef.current = 'bottom'
+    } else {
+      pendingAnchorRef.current = isLastPage(pageStart, lines.length, totalLines) ? 'bottom' : 'top'
+    }
+    setReload((n) => n + 1)
+  }
+
   const toggleFollow = () => {
     if (followOn) {
       setFollowOn(false)
-    } else {
-      manualEnableRef.current = true // 用户显式打开：探针发现终态时尊重开关，不自动翻回「关」
-      setFollowOn(true)
-      pendingBottomRef.current = true // 跟随只在尾部有意义，切回 tail 时回到底部
-      setView({ kind: 'tail' })
+      return
     }
+    // 保留游标：关闭期间产生的新日志在恢复后从游标续传补齐
+    setFollowOn(true)
+    pendingAnchorRef.current = 'bottom'
+  }
+
+  const enterPaging = () => {
+    if (loading) return
+    setFollowOn(false)
+    pendingAnchorRef.current = 'bottom'
+    setView({ kind: 'page', start: LAST_PAGE_ANCHOR })
+  }
+
+  const goPrev = () => {
+    if (loading) return
+    pendingAnchorRef.current = 'bottom'
+    setView({ kind: 'page', start: prevPageStart(pageStart), limit: prevPageLimit(pageStart) })
+  }
+
+  const goNext = () => {
+    if (loading) return
+    pendingAnchorRef.current = 'top'
+    setView({ kind: 'page', start: nextPageStart(pageStart, lines.length), limit: LOG_PAGE_SIZE })
+  }
+
+  const goLast = () => {
+    if (loading) return
+    if (!isLastPage(pageStart, lines.length, totalLines)) {
+      pendingAnchorRef.current = 'bottom'
+      setView({ kind: 'page', start: LAST_PAGE_ANCHOR })
+      return
+    }
+    const el = logRef.current
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+  }
+
+  const resumeRealtime = () => {
+    if (loading) return
+    streamCursorRef.current = null
+    setStreamMoreData(null)
+    setFollowOn(true)
+    pendingAnchorRef.current = 'bottom'
+    setView({ kind: 'tail' })
   }
 
   if (queued) {
@@ -265,31 +496,28 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
     )
   }
 
-  // 记录失效（上层判定）：本视图的取数必然同样 404，直接展示上层给的归因说明（含删除链接），
-  // 不等自己的请求失败——否则中间会空一段
+  // 记录失效（上层判定）：本视图取数必然同样 404，直接展示归因说明（含删除链接）
   if (errorNotice) return <div className="jenkins_empty">{errorNotice}</div>
 
   if (error && !output) {
-    // 404 语义：等上层的「记录失效」判定（errorNotice）——按等待态显示，不得先闪原 404 文案
     if (isNotFoundError(error)) return <div className="jenkins_empty jenkins_loading">加载中…</div>
     return <div className="jenkins_empty">加载失败：{error}</div>
   }
 
-  // 首拉未回：明确的等待态（用户要求：进来要能区分「加载中」与「加载失败」；
-  // 此前会直接渲染空日志框 + 「构建进行中」提示，看着像已加载完）
   if (!output) return <div className="jenkins_empty jenkins_loading">加载日志…</div>
+
+  const atLastPage = isLastPage(pageStart, lines.length, totalLines)
 
   return (
     <div className="jenkins_logView">
       {error && <div className="jenkins_tnodeError">{error}</div>}
-      {/* 提示信息移到日志框上方（用户 V7 要求），日志框下探填满其余高度 */}
       <div className="jenkins_note">
-        {view.kind === 'page'
-          ? `分段查看：第 ${view.start + 1}–${Math.min(totalLines, view.start + LOG_PAGE_SIZE)} 行 / 共 ${totalLines} 行。`
-          : isFollowing(followOn, streamMoreData)
+        {activeView.kind === 'page'
+          ? `${pageRangeText(pageStart, lines.length, totalLines)}。`
+          : following
             ? '构建进行中：日志自动跟随，可切「分段」回看。'
             : `已显示尾部 ${lines.length} 行（共 ${totalLines} 行）；可「分段」查看更多。`}
-        {consoleHref && !isFollowing(followOn, streamMoreData) && (
+        {consoleHref && !following && (
           <>
             点击
             <a className="jenkins_noteLink" href={consoleHref} target="_blank" rel="noopener noreferrer" title="在 Jenkins 新窗口打开完整日志（console）">
@@ -303,7 +531,13 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
         <pre
           className="jenkins_log"
           ref={logRef}
-          onScroll={(event) => setShowBackToTop(shouldShowBackToTop(event.currentTarget.scrollTop))}
+          onScroll={(event) => handleLogScroll(event.currentTarget)}
+          onWheel={() => {
+            suppressStickRef.current = false
+          }}
+          onTouchStart={() => {
+            suppressStickRef.current = false
+          }}
         >
           {displayLines.map((line, i) => (
             <div key={i} className={isErrorLine(line) ? 'jenkins_logLine jenkins_logErr' : 'jenkins_logLine'}>
@@ -312,53 +546,80 @@ export function BuildLogView({ connection, jobName, buildNumber, queued, session
             </div>
           ))}
         </pre>
-        {showBackToTop && (
-          <button
-            type="button"
-            className="jenkins_backTop"
-            onClick={scrollLogToTop}
-            aria-label="回到日志顶部"
-            title="回到日志顶部"
-          >
-            ↑
-          </button>
+        {(scrollBtns.up || scrollBtns.down) && (
+          <div className="jenkins_scrollBtns">
+            {scrollBtns.up && (
+              <button
+                type="button"
+                className="jenkins_scrollBtn"
+                onClick={scrollLogToTop}
+                aria-label="回到日志顶部"
+                title="回到日志顶部"
+              >
+                ↑
+              </button>
+            )}
+            {scrollBtns.down && (
+              <button
+                type="button"
+                className="jenkins_scrollBtn"
+                onClick={scrollLogToBottom}
+                aria-label="回到日志底部"
+                title="回到日志底部"
+              >
+                ↓
+              </button>
+            )}
+          </div>
         )}
       </div>
-      {/* 操作按钮移到日志框下方（用户 V10 反馈），仍居右展示 */}
       <div className="jenkins_toolbar">
-        <button type="button" className="jenkins_pillBtn" onClick={() => setReload((n) => n + 1)}>
+        <button type="button" className="jenkins_pillBtn" onClick={handleRefresh}>
           刷新
         </button>
         {view.kind === 'page' ? (
           <>
-            <button type="button" className="jenkins_pillBtn" onClick={() => setView((v) => (v.kind === 'page' ? { kind: 'page', start: Math.max(0, v.start - LOG_PAGE_SIZE) } : v))}>
-              ◀ 更早
-            </button>
-            <button type="button" className="jenkins_pillBtn" onClick={() => setView((v) => (v.kind === 'page' ? { kind: 'page', start: Math.min(Math.max(0, totalLines - LOG_PAGE_SIZE), v.start + LOG_PAGE_SIZE) } : v))}>
-              更新 ▶
+            <button type="button" className="jenkins_pillBtn" onClick={goPrev} disabled={!canPrevPage(pageStart)}>
+              上一页
             </button>
             <button
               type="button"
               className="jenkins_pillBtn"
-              onClick={() => {
-                pendingBottomRef.current = true
-                setView({ kind: 'tail' })
-              }}
+              onClick={goNext}
+              disabled={!canNextPage(pageStart, lines.length, totalLines)}
             >
-              回到尾部
+              下一页
+            </button>
+            {phase === 'ended' ? (
+              <button type="button" className="jenkins_pillBtn" onClick={goLast} disabled={atLastPage && !scrollBtns.down}>
+                回到最后
+              </button>
+            ) : (
+              <button type="button" className="jenkins_pillBtn" onClick={resumeRealtime}>
+                实时查看
+              </button>
+            )}
+            <button type="button" className="jenkins_pillBtn" onClick={handleCopy} disabled={!output}>
+              {copied ? '已复制' : '复制'}
             </button>
           </>
         ) : (
-          <button type="button" className="jenkins_pillBtn" onClick={() => setView({ kind: 'page', start: Math.max(0, totalLines - LOG_PAGE_SIZE) })} disabled={totalLines <= LOG_PAGE_SIZE}>
-            分段
-          </button>
+          <>
+            <button type="button" className="jenkins_pillBtn" onClick={enterPaging} disabled={totalLines <= LOG_PAGE_SIZE}>
+              分段
+            </button>
+            <button type="button" className="jenkins_pillBtn" onClick={handleCopy} disabled={!output}>
+              {copied ? '已复制' : '复制'}
+            </button>
+            <button
+              type="button"
+              className={`jenkins_pillBtn${followOn ? ' jenkins_pillBtnOn' : ''}`}
+              onClick={toggleFollow}
+            >
+              自动跟随：{followOn ? '开' : '关'}
+            </button>
+          </>
         )}
-        <button type="button" className="jenkins_pillBtn" onClick={handleCopy} disabled={!output}>
-          {copied ? '已复制' : '复制'}
-        </button>
-        <button type="button" className={`jenkins_pillBtn${followOn ? ' jenkins_pillBtnOn' : ''}`} onClick={toggleFollow}>
-          自动跟随：{followOn ? '开' : '关'}
-        </button>
       </div>
     </div>
   )
