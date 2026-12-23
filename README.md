@@ -26,8 +26,8 @@ dsh plugin --profile <name> add dsh-jenkins-panel@<version>
 ```
 
 `<version>` 取 [npm](https://www.npmjs.com/package/dsh-jenkins-panel) 或
-[Releases](https://github.com/developerdh/dsh-jenkins-panel/releases) 上的版本号（例如 `0.2.2-rc.1`）；
-预发布版本用 `-rc.N` 后缀，发布在 npm 的 `prerelease` dist-tag 上。
+[Releases](https://github.com/developerdh/dsh-jenkins-panel/releases) 上的版本号（例如 `0.2.3`）；
+正式版发布在 npm 的 `latest` dist-tag 上，`-rc.N` 预发布版发布在 `prerelease` dist-tag 上。
 
 也可以直接从 GitHub 安装（仓库内 `prepare` 脚本会在安装时自动构建）：
 
@@ -37,7 +37,7 @@ npm install github:developerdh/dsh-jenkins-panel
 
 每次版本发布（`v*` tag）会由 CI 自动构建并挂到 [Releases](https://github.com/developerdh/dsh-jenkins-panel/releases)，可下载 `dsh-jenkins-panel-<版本>.tgz` 后 `npm install <tgz 路径>` 安装。
 
-安装后在 dsh 设置页「Jenkins 连接」分区配置连接（URL/用户名/超时）与每连接 Token，重载页面即可在右侧栏与顶部栏入口看到面板。
+安装后在 dsh 设置页「Jenkins 连接」分区配置连接（URL/用户名/超时）与每连接 Token，重载页面即可在左侧栏全局面板列表与右侧栏入口看到面板。
 
 ## 配置速览
 
@@ -87,6 +87,7 @@ Issue 与 PR 都欢迎：缺陷请用 [Bug 模板](https://github.com/developerd
 
 | 插件版本 | dsh 版本 | 说明 |
 |---|---|---|
+| 0.2.3 | `^0.2.0-rc.2` 或 `^0.3.0-rc.1` | 正式版；触发/重试/取消等待执行确认并返回构建号；入口迁至左侧栏全局面板列表 |
 | 0.2.2（rc） | `^0.2.0-rc.2` 或 `^0.3.0-rc.1` | 同时支持 dsh 0.2.0 与 0.3.0；插件管理页显示 Jenkins 图标 |
 | 0.2.1（rc） | `^0.2.0-rc.2` | 配置页两折叠块、面板内设置入口 |
 | 0.2.0（rc） | `^0.2.0-rc.2` | 适配 dsh 0.2.0，插件管理页配置入口 |
