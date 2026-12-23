@@ -18,6 +18,8 @@
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 
+import { JENKINS_PANEL_ID } from './panel-id.js'
+import { layoutOf } from './layout.js'
 import type {
   ShortcutBindingLike,
   ShortcutCommandLike,
@@ -46,7 +48,7 @@ export const SHORTCUT_DEFAULTS: Readonly<Partial<Record<ShortcutProfileLike, Sho
 /** 输入区域与官方三个入口一致：页面、输入框、终端内都可触发 */
 const REGIONS: ShortcutCommandLike['regions'] = ['page', 'editable', 'terminal']
 
-/** 读取右侧栏服务（缺席 → undefined，不抛错） */
+/** 读取右键栏服务（缺席 → undefined，不抛错） */
 function sidebarRightOf(ctx: ClientContext): ClientContext['sidebarRight'] | undefined {
   try {
     return ctx.sidebarRight
@@ -97,6 +99,31 @@ export function panelOpenFor(
 }
 
 /**
+ * 命令 resolve：存在 0.3.0 主面板布局服务时直接切到 Jenkins 主面板；旧版宿主仍按右侧栏
+ * 页签路径（target → openTabFromTarget）打开。
+ */
+export function panelOpenForContext(
+  ctx: ClientContext,
+  kind: string,
+  element: Element | null,
+): ShortcutResolutionLike {
+  const layout = layoutOf(ctx)
+  if (layout) {
+    return {
+      status: 'handled',
+      run: () => {
+        try {
+          layout.selectPanel(JENKINS_PANEL_ID)
+        } catch {
+          // 主面板未注册/宿主拒绝：静默，下一次按键重试
+        }
+      },
+    }
+  }
+  return panelOpenFor(sidebarRightOf(ctx), kind, element)
+}
+
+/**
  * 组装命令定义（按当前 ctx 求值 `resolve`，不缓存服务引用）。
  * @param ctx 客户端上下文。
  * @param kind 目标页签类型。
@@ -110,7 +137,7 @@ export function panelShortcutCommand(ctx: ClientContext, kind: string): Shortcut
     regions: REGIONS,
     // 与官方入口一致：模态界面（设置等）打开时不触发，由宿主在 dispatch 阶段拦截
     modals: [],
-    resolve: (context: ShortcutContextLike) => panelOpenFor(sidebarRightOf(ctx), kind, context.target),
+    resolve: (context: ShortcutContextLike) => panelOpenForContext(ctx, kind, context.target),
   }
 }
 

@@ -8,6 +8,7 @@ import {
   panelShortcutCommand,
   registerPanelShortcut,
 } from '../shortcut.js'
+import { JENKINS_PANEL_ID } from '../panel-id.js'
 
 /** 与 mount.tsx 的 TAB_KIND 一致；这里显式写死，避免测试通过 import 自证 */
 const KIND = 'dsh-jenkins-panel'
@@ -85,6 +86,18 @@ describe('panelShortcutCommand（命令定义）', () => {
     if (result.status !== 'handled') return
     result.run()
     expect(opened).toEqual([{ kind: KIND, target: { sessionId: 's1' } }])
+  })
+
+  it('全局主面板布局服务存在时，快捷键选择 main 主面板而不是右侧栏页签', () => {
+    const selected: Array<string | null> = []
+    const layout = { selectPanel: (id: string | null) => selected.push(id) }
+    const ctx = { get: (name: string) => (name === 'layout' ? layout : undefined) } as unknown as ClientContext
+    const command = panelShortcutCommand(ctx, KIND)
+    const result = command.resolve({ region: 'page', modal: null, target: ELEMENT })
+    expect(result.status).toBe('handled')
+    if (result.status !== 'handled') return
+    result.run()
+    expect(selected).toEqual([JENKINS_PANEL_ID])
   })
 })
 

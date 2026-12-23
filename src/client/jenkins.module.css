@@ -281,48 +281,11 @@ body[data-ds-dark-theme] {
   line-height: 1.8;
 }
 
-/* 入口（改造）：接入宿主 `sidebar.footer.action`（与 dsh-eap-todo 同位置，
- * 左侧栏底部入口）。列表槽位加性，多个插件入口竖排共存。 */ 
-.jenkins_entryIcon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border: 0;
-  border-radius: var(--dsh-radius-s);
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.jenkins_entryIcon:hover {
-  background: var(--dsh-hover-strong);
-  color: var(--dsh-text);
-}
-
-/* active 态轻高亮（面板打开时点亮，不改变整体形态） */
-.jenkins_entryIconActive {
-  color: var(--dsh-accent);
-  background: var(--dsh-accent-soft);
-}
-
-/* 入口文字（wide 时显示；narrow 56px rail 只显图标） */
-.jenkins_entryLabel {
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-/* 入口图标为 Jenkins 官方 favicon（用户 V7）：contain 缩放不变形，圆角裁切贴合图标形状 */
-.jenkins_entryIconImg {
-  width: 16px;
-  height: 16px;
+/* 侧栏全局面板入口图标（复用 Jenkins 官方图标，与面板头部同源） */
+.jenkins_panelEntryIcon {
+  display: block;
   object-fit: contain;
   border-radius: 3px;
-  display: block;
 }
 
 /* ===== 任务视图：连接切换器 ===== */
