@@ -10,7 +10,7 @@
  * 仍需当前会话 id（按会话隔离触发记录），因此额外保留「最近一次有效会话 id」：
  * 插件根 effect 持续订阅 mounted 并记忆；主面板挂载时 current 为 undefined 则回退到它。
  */
-import { useSyncExternalStore } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 
 /** 最近一次有效的屏幕会话 id（主面板打开时 sidebarRight.mounted 为空，回退到此值） */
@@ -59,6 +59,9 @@ export function useSessionId(ctx: ClientContext): string | undefined {
   const subscribe = (onChange: () => void) => (mounted ? mounted.subscribe(onChange) : () => {})
   const getSnapshot = () => (mounted ? mounted.getSnapshot() : undefined)
   const current = useSyncExternalStore(subscribe, getSnapshot)
-  if (current !== undefined) rememberSessionId(current)
+  // 记忆写入放在提交后的 effect 中：渲染阶段不得产生副作用（可能被丢弃的渲染不得污染回退值）
+  useEffect(() => {
+    if (current !== undefined) rememberSessionId(current)
+  }, [current])
   return current ?? lastSessionId
 }

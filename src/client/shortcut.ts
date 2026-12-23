@@ -48,7 +48,7 @@ export const SHORTCUT_DEFAULTS: Readonly<Partial<Record<ShortcutProfileLike, Sho
 /** 输入区域与官方三个入口一致：页面、输入框、终端内都可触发 */
 const REGIONS: ShortcutCommandLike['regions'] = ['page', 'editable', 'terminal']
 
-/** 读取右键栏服务（缺席 → undefined，不抛错） */
+/** 读取右侧栏服务（缺席 → undefined，不抛错） */
 function sidebarRightOf(ctx: ClientContext): ClientContext['sidebarRight'] | undefined {
   try {
     return ctx.sidebarRight

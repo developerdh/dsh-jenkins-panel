@@ -258,6 +258,22 @@ describe('appendLogChunk（增量追加：连续行号与总行数更新）', ()
     const prev = base(500, 200)
     expect(appendLogChunk(prev, '')).toBe(prev)
   })
+
+  it('同行续写（continuing）：不补换行、不再新增行号，总行数只按完整换行增长', () => {
+    const prev = { jobName: 'job', buildNumber: 1, log: 'Running tests', totalLines: 500 }
+    const out = appendLogChunk(prev, ' 50%\nstep 2\n', { continuing: true })
+    expect(out.log).toBe('Running tests 50%\nstep 2\n')
+    expect(splitLogLines(out.log)).toEqual(['Running tests 50%', 'step 2'])
+    expect(out.totalLines).toBe(501)
+
+    // 连续两块都在半行处切分：拼回同一行，不产生额外行
+    const mid = appendLogChunk(prev, ' 2', { continuing: true })
+    expect(mid.log).toBe('Running tests 2')
+    expect(mid.totalLines).toBe(500)
+    const done = appendLogChunk(mid, '5%\n', { continuing: true })
+    expect(done.log).toBe('Running tests 25%\n')
+    expect(done.totalLines).toBe(500)
+  })
 })
 
 describe('shouldShowScrollButton（滚动悬浮按钮显隐）', () => {

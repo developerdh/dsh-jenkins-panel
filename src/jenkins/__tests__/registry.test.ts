@@ -244,6 +244,24 @@ describe('状态流转（queued→running→ok）', () => {
     await expect(failing.pollOnce()).resolves.toBeUndefined()
     expect(failing.all[0].status).toBe('running')
   })
+
+  it('queue item query error (non-404) still falls back to latest-build claim', async () => {
+    const client = fakeClient({
+      getQueueItem: vi.fn(async () => {
+        throw new Error('403 Forbidden')
+      }),
+      getBuildStatus: vi.fn(async (_job: string, num?: number) =>
+        num === undefined
+          ? build({ number: 21, timestamp: now.getTime() + 1000 })
+          : build({ number: 21, building: true }),
+      ),
+    })
+    const registry = await createTriggerRegistry(makeOptions({ getClient: async () => client }))
+    await registry.recordTrigger(recordInput({ queueId: 50 }))
+
+    await registry.pollOnce()
+    expect(registry.all[0]).toMatchObject({ status: 'running', buildNumber: 21 })
+  })
 })
 
 describe('triggered.list / delete', () => {
@@ -557,6 +575,35 @@ describe('工具侧记录更新（提前写入后的确认/终态同步/删除�
     // 已是 fail 再次同步：不重复回调
     await registry.syncBuildOutcome({ connection: 'prod', jobName: 'deploy', buildNumber: 12, result: 'FAILURE' })
     expect(onBuildFailed).toHaveBeenCalledTimes(1)
+  })
+
+  it('syncBuildOutcome 跳过已有终态记录（不回退/不重写）', async () => {
+    const onBuildFailed = vi.fn(async () => {})
+    const registry = await createTriggerRegistry(makeOptions({ onBuildFailed }))
+    await registry.recordTrigger(recordInput({ buildNumber: 12 }))
+    await registry.syncBuildOutcome({ connection: 'prod', jobName: 'deploy', buildNumber: 12, result: 'SUCCESS' })
+    expect(registry.all[0]).toMatchObject({ status: 'ok', rawResult: 'SUCCESS' })
+
+    expect(await registry.syncBuildOutcome({ connection: 'prod', jobName: 'deploy', buildNumber: 12, result: 'FAILURE' })).toBe(0)
+    expect(registry.all[0]).toMatchObject({ status: 'ok', rawResult: 'SUCCESS' })
+    expect(onBuildFailed).not.toHaveBeenCalled()
+  })
+
+  it('在途轮询的旧快照不得覆盖动作类工具写入的终态', async () => {
+    let resolveStatus!: (info: BuildInfo) => void
+    const pending = new Promise<BuildInfo>((resolve) => {
+      resolveStatus = resolve
+    })
+    const client = fakeClient({ getBuildStatus: vi.fn(() => pending) })
+    const registry = await createTriggerRegistry(makeOptions({ getClient: async () => client }))
+    await registry.recordTrigger(recordInput({ buildNumber: 5 }))
+
+    const polling = registry.pollOnce()
+    await registry.syncBuildOutcome({ connection: 'prod', jobName: 'deploy', buildNumber: 5, result: 'ABORTED' })
+    resolveStatus(build({ number: 5, building: true }))
+    await polling
+
+    expect(registry.all[0]).toMatchObject({ status: 'aborted', rawResult: 'ABORTED' })
   })
 
   it('removeByBuild：按连接+任务+构建号移除记录并落盘，其它记录保留', async () => {
