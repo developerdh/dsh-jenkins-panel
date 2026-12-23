@@ -52,11 +52,11 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_trigger',
       description:
-        '触发Jenkins任务构建。**用户未指定任何参数时，指定调用 jenkins_job_params ，具体后续处理以参数查询工具说明为准。**\n' +
+        '触发Jenkins任务构建。**用户未指定任何参数时，先调用 jenkins_job_params ，具体后续处理以参数查询工具说明为准。**\n' +
         '- 优先直接调用此工具触发构建，不要额外调用其他工具；用户明确指示的除外。\n' +
         '- 任何状态下都不要自动重复触发或自动重试；确需重试须先核对状态并得到用户确认。\n' +
-        '返回status：\n' + 
-        '- running：已确认进入执行，停止执行，并默认用 Markdown 列表向用户结构化汇报：任务 `jobName`、连接 `connection`、构建号 `buildNumber`、构建链接（Markdown 链接指向 `buildUrl`）。buildNumber 可供后续用户主动调用其他工具时使用。\n' +
+        '返回status：\n' +
+        '- running：已确认进入执行，结束本轮调用，并默认用 Markdown 列表向用户结构化汇报：任务 `jobName`、连接 `connection`、构建号 `buildNumber`、构建链接（Markdown 链接指向 `buildUrl`）。buildNumber 可供后续用户主动调用其他工具时使用。\n' +
         '- timeout：仍在排队，未失败，但等待调度执行超时；中断执行并向用户说明 message 中的排队原因，同时提醒用户可用 jenkins_build_status 查询状态，是否调用等用户指示。\n' +
         '- not_scheduled：队列项在进入执行前消失，未触发成功；可以使用 jenkins_queue_list 或 jenkins_build_history 核对是否已有构建。\n' +
         '- unknown：触发请求已被接受但无法确认调度结果；可用 jenkins_build_status 不传构建号核对最新构建。\n' +

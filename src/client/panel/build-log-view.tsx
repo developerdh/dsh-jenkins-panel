@@ -87,7 +87,8 @@ export function isFollowing(followOn: boolean, streamMoreData: boolean | null | 
   return followOn && streamMoreData !== false
 }
 
-/** 日志请求契约（纯函数）：末页/tail 必带 tail；具体页必带 start+limit（红线：禁全量） */export function logQueryFor(
+/** 日志请求契约（纯函数）：末页/tail 必带 tail；具体页必带 start+limit（红线：禁全量） */
+export function logQueryFor(
   mode: LogViewMode,
   opts: { buildNumber?: number; pageSize?: number } = {},
 ): { buildNumber?: number; tail?: number; start?: number; limit?: number } {
@@ -173,17 +174,32 @@ export function splitLogLines(log: string): string[] {
   return lines
 }
 
+/** 日志文本行数口径（与 splitLogLines / getBuildLog 一致）：末尾换行不额外计一行 */
+function countLogLines(text: string): number {
+  if (text === '') return 0
+  const newlines = (text.match(/\n/g) ?? []).length
+  return newlines + (text.endsWith('\n') ? 0 : 1)
+}
+
+/** 增量追加选项：continuing=true 表示紧接上一段字节流（可能同行续写，不得补换行） */
+export interface AppendChunkOptions {
+  continuing?: boolean
+}
+
 /**
- * 增量追加日志块（纯函数）：剥离旧快照可能带的分页提示后拼接（必要时补换行分隔），
- * 并同步递增 totalLines，使行号与总行数提示保持连续准确。
+ * 增量追加日志块（纯函数）：剥离旧快照可能带的分页提示后拼接；
+ * progressiveText 是连续字节切片，同一行可跨块，故连续块不得补换行（continuing=true），
+ * 仅在快照行尾与首块之间按需补一次分隔。行数按拼接后的完整文本差值计算，
+ * 保证行号与 totalLines 提示连续准确（同行续写不新增行）。
  */
-export function appendLogChunk(prev: LogOutput, chunk: string): LogOutput {
+export function appendLogChunk(prev: LogOutput, chunk: string, options: AppendChunkOptions = {}): LogOutput {
   if (!chunk) return prev
   const base = stripLogHint(prev.log)
-  const sep = base !== '' && !base.endsWith('\n') && !chunk.startsWith('\n') ? '\n' : ''
-  const newlines = (chunk.match(/\n/g) ?? []).length
-  const added = newlines + (chunk.endsWith('\n') ? 0 : 1)
-  return { ...prev, log: base + sep + chunk, totalLines: prev.totalLines + added }
+  const needSep = !options.continuing && base !== '' && !base.endsWith('\n') && !chunk.startsWith('\n')
+  const sep = needSep ? '\n' : ''
+  const combined = base + sep + chunk
+  const added = countLogLines(combined) - countLogLines(base)
+  return { ...prev, log: combined, totalLines: prev.totalLines + Math.max(0, added) }
 }
 
 /** [ERROR]/error 行 → 失败高亮（纯函数，可单测） */
@@ -239,6 +255,10 @@ export function BuildLogView({
   const logRef = useRef<HTMLPreElement | null>(null)
   /** 流式字节游标（null = 尚未探测）：隐藏暂停时保留，恢复后从游标续传补齐 */
   const streamCursorRef = useRef<number | null>(null)
+  /** 当前游标对应的原始流是否停在半行（true = 下一块紧接同一行续写，不补换行） */
+  const snapshotMidLineRef = useRef(false)
+  /** 本轮游标链是否已追加过内容（后续块与上一块字节连续，始终按同行/连续处理） */
+  const streamChunkActiveRef = useRef(false)
   /** 下一次输出落地后的滚动锚点（null = 无待应用锚点） */
   const pendingAnchorRef = useRef<'top' | 'bottom' | null>(phase === 'queued' ? null : 'bottom')
   /** 当前 output 对应的视图键（用于避免视图切换瞬间把旧内容按新锚点滚动） */
@@ -313,13 +333,25 @@ export function BuildLogView({
             setFollowOn(false)
             return
           }
+          // 取原始流最后一个字节判断是否停在半行：progressiveText 是连续字节切片，
+          // 快照 log 由行 join 生成丢了末尾换行，只有原始流末字节能区分「整行结束」与「同行续写」
+          let lastByteNewline = true
+          if (probe.nextStart > 0) {
+            const tail = await fetchProgressiveLog(connection, jobName, buildNumber, probe.nextStart - 1, { sessionId })
+            if (cancelled) return
+            lastByteNewline = tail.text.endsWith('\n')
+          }
+          snapshotMidLineRef.current = !lastByteNewline
+          streamChunkActiveRef.current = false
           streamCursorRef.current = probe.nextStart
         }
         const res = await fetchProgressiveLog(connection, jobName, buildNumber, streamCursorRef.current, { sessionId })
         if (cancelled) return
         setStreamMoreData(res.moreData)
         if (res.text) {
-          setOutput((prev) => (prev ? appendLogChunk(prev, res.text) : prev))
+          const continuing = streamChunkActiveRef.current || snapshotMidLineRef.current
+          setOutput((prev) => (prev ? appendLogChunk(prev, res.text, { continuing }) : prev))
+          streamChunkActiveRef.current = true
         }
         streamCursorRef.current = res.nextStart
         if (!res.moreData) {

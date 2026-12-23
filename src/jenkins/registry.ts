@@ -277,7 +277,8 @@ export class TriggerRegistry {
 
   /**
    * 动作类工具已知构建终态（取消/删除等）：按 connection + jobName + buildNumber 同步记录状态与 rawResult。
-   * 流转到 fail 时按既有规则触发失败自动分析钩子；无匹配记录返回 0。
+   * 只更新仍在途（queued/running）的记录，已有终态不回退/不重写；无匹配记录返回 0。
+   * 流转到 fail 时按既有规则触发失败自动分析钩子。
    */
   async syncBuildOutcome(input: {
     connection: string
@@ -286,7 +287,11 @@ export class TriggerRegistry {
     result: BuildResult
   }): Promise<number> {
     const matches = this.records.filter(
-      (r) => r.connection === input.connection && r.jobName === input.jobName && r.buildNumber === input.buildNumber,
+      (r) =>
+        r.connection === input.connection &&
+        r.jobName === input.jobName &&
+        r.buildNumber === input.buildNumber &&
+        (r.status === 'queued' || r.status === 'running'),
     )
     if (matches.length === 0) return 0
     const next = mapBuildResult(input.result, false)
@@ -494,8 +499,14 @@ export class TriggerRegistry {
       // 主路径：按 queueId 取队列项（含派发后的 executable.number）。注意不能再用 listQueue ——
       // 构建一旦派发就会离开 /queue/api/json，listQueue 查不到会让记录永远卡在 queued（用户 V7 报障）。
       if (record.queueId !== undefined) {
-        const queueItem = await client.getQueueItem(record.queueId)
-        buildNumber = queueItem?.executable?.number
+        // 队列项查询失败（非 404 的 403/5xx/超时）不得中断本轮：按「查不到」处理继续走最新构建兜底，
+        // 否则权限受限或瞬时失败的连接会让记录永远卡在 queued。
+        try {
+          const queueItem = await client.getQueueItem(record.queueId)
+          buildNumber = queueItem?.executable?.number
+        } catch (err) {
+          this.logger(`[dsh-jenkins-panel] 队列项查询失败（${record.jobName} queueId=${record.queueId}）：${err instanceof Error ? err.message : String(err)}`)
+        }
       }
       // 兜底：队列项已清理/无 queueId（如 retry 未拿到 queueId）→ 用任务最新一次构建裁决。
       // 仅当该构建晚于（容 30s 时钟偏差）本记录触发时刻、且未被其它在途记录占用才认领，避免误配历史构建。
@@ -524,8 +535,10 @@ export class TriggerRegistry {
       if (!buildNumber) return // 仍未派发/不可裁决：保持 queued
     }
     const info = await client.getBuildStatus(record.jobName, buildNumber)
+    // await 期间记录可能已被删除或由动作类工具写成终态（如取消确认）：旧快照不得覆盖终态
+    if (!this.records.includes(record)) return
+    if (record.status !== 'queued' && record.status !== 'running') return
     const next = mapBuildResult(info.result, info.building)
-    const prev = record.status
     if (record.status !== next || (buildNumber && buildNumber !== record.buildNumber)) {
       record.status = next
       record.statusUpdatedAt = this.now().getTime()
@@ -537,9 +550,9 @@ export class TriggerRegistry {
       record.rawResult = info.result
       this.dirty = true
     }
-    // 在途 → fail 流转瞬间：通知失败自动分析（refreshRecord 只处理在途记录，prev 必为 queued/running）。
+    // 在途 → fail 流转瞬间：通知失败自动分析（上方已保证写入时记录仍在途，prev 必为 queued/running）。
     // await 以保证 analysis 状态先于本轮落盘；错误按条捕获，不阻塞其余记录。
-    if (next === 'fail' && prev !== 'fail' && this.options.onBuildFailed) {
+    if (next === 'fail' && this.options.onBuildFailed) {
       try {
         await this.options.onBuildFailed(record)
       } catch (err) {

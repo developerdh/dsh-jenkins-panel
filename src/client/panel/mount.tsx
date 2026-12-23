@@ -21,14 +21,15 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 
 import { JenkinsGuideIcon } from '../guide-icon.js'
+import { JENKINS_PANEL_ID } from '../panel-id.js'
 import { JENKINS_PANEL_COMMAND } from '../shortcut.js'
 import type { SidebarRightTabInfoFace } from '../types/dsh-0.2.0.js'
 import { PanelBody } from './panel-host.js'
 
-/** 页签类型 id（实现身份，= 正文注册的 key）；用包名，天然全局唯一 */
-const TAB_ID = 'dsh-jenkins-panel'
+/** 页签类型 id（实现身份，= 正文注册的 key）；与主面板/侧栏入口共用同一身份常量 */
+const TAB_ID = JENKINS_PANEL_ID
 /** 页签 kind（openTab 判别符） */
-export const TAB_KIND = 'dsh-jenkins-panel'
+export const TAB_KIND = JENKINS_PANEL_ID
 
 /**
  * 开始页（guide）入口条目。
@@ -69,32 +70,12 @@ function sidebarRightTabsOf(ctx: ClientContext): ClientContext['sidebarRightTabs
   }
 }
 
-/** 展开右侧栏（无服务 → no-op）。入口图标与触发联动共用。 */
+/** 展开右侧栏（无服务 → no-op）。面板入口与触发联动共用。 */
 export function openJenkinsPanel(ctx: ClientContext): void {
   try {
     sidebarRightOf(ctx)?.openTab(TAB_KIND)
   } catch {
     // 列未挂载（无会话 / 未装配）→ 静默降级
-  }
-}
-
-/** 收起右侧栏（无服务 → no-op） */
-export function closeJenkinsPanel(ctx: ClientContext): void {
-  try {
-    const sidebar = sidebarRightOf(ctx)
-    if (!sidebar) return
-    if (sidebar.isExpanded()) sidebar.toggleExpanded()
-  } catch {
-    // 同上
-  }
-}
-
-/** 面板是否正在展示（无服务 / 未展开 → false） */
-export function isJenkinsPanelOpen(ctx: ClientContext): boolean {
-  try {
-    return sidebarRightOf(ctx)?.isExpanded() === true
-  } catch {
-    return false
   }
 }
 
