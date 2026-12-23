@@ -89,7 +89,9 @@ export function defineJobTools(deps: JenkinsToolsDeps): ToolDefinition[] {
 
     defineTool({
       name: 'jenkins_job_params',
-      description: '获取Jenkins任务参数定义（ParameterDefinition[]，每次现拉最新）。',
+      description: '获取Jenkins任务参数定义（每次获取最新）。此工具内部会自行根据任务名进行任务解析，不用额外调用其他工具解析任务名。\n' +
+        '- 当用户要触发任务构建但没有指定任何参数时，应该优先调用此工具进行查询并向中断执行，向用户汇报参数信息结果并等待指示。\n' +
+        '- 调用此工具后，除非有其他分析意图，否则不用再额外调用其他工具。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },

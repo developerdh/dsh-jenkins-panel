@@ -21,6 +21,7 @@ import {
   resolveJobForTrigger,
   resolveJobPath,
   resolveSchedulePollOptions,
+  scheduleBuildUrl,
   sleep,
   textContent,
   waitForCancel,
@@ -51,13 +52,15 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_trigger',
       description:
-        '触发Jenkins任务构建。用户未指明时直接调用此工具触发构建，不要额外调用其他工具；用户指明的情况除外。任何状态下都不要自动重复触发或自动重试；确需重试须先核对状态并得到用户确认。\n' +
-        '返回 status：\n' +
-        '- running：已确认进入执行，直接汇报；buildNumber 可供后续用户主动调用 jenkins_build_status 或 jenkins_build_log 时使用。\n' +
-        '- timeout：仍在排队，未失败；向用户说明 message 中的排队原因，用户要求时用 jenkins_build_status 不传构建号核对最新构建。\n' +
-        '- not_scheduled：队列项在进入执行前消失，未触发成功；先用 jenkins_queue_list 或 jenkins_build_history 核对是否已有构建。\n' +
-        '- unknown：触发请求已被接受但无法确认调度结果；先用 jenkins_build_status 不传构建号核对最新构建。\n' +
-        '- not_found：未找到匹配任务，未触发；请用户核对任务名或完整路径。\n' +
+        '触发Jenkins任务构建。**用户未指定任何参数时，指定调用 jenkins_job_params ，具体后续处理以参数查询工具说明为准。**\n' +
+        '- 优先直接调用此工具触发构建，不要额外调用其他工具；用户明确指示的除外。\n' +
+        '- 任何状态下都不要自动重复触发或自动重试；确需重试须先核对状态并得到用户确认。\n' +
+        '返回status：\n' + 
+        '- running：已确认进入执行，停止执行，并默认用 Markdown 列表向用户结构化汇报：任务 `jobName`、连接 `connection`、构建号 `buildNumber`、构建链接（Markdown 链接指向 `buildUrl`）。buildNumber 可供后续用户主动调用其他工具时使用。\n' +
+        '- timeout：仍在排队，未失败，但等待调度执行超时；中断执行并向用户说明 message 中的排队原因，同时提醒用户可用 jenkins_build_status 查询状态，是否调用等用户指示。\n' +
+        '- not_scheduled：队列项在进入执行前消失，未触发成功；可以使用 jenkins_queue_list 或 jenkins_build_history 核对是否已有构建。\n' +
+        '- unknown：触发请求已被接受但无法确认调度结果；可用 jenkins_build_status 不传构建号核对最新构建。\n' +
+        '- not_found：未找到匹配任务，未触发；中断执行请用户核对任务名或完整路径。\n' +
         '- ambiguous：匹配到多个任务，未触发；candidates 列出候选，向用户确认完整路径后再调用，不要自动选择。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
@@ -65,7 +68,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         parameters: { type: 'object', additionalProperties: true, description: '构建参数（覆盖默认值；缺省用任务默认参数）' },
         delay: { type: 'integer', description: '延迟触发（秒）' },
       },
-      output: { schema: { type: 'json', description: '{ jobName?, connection, status, buildNumber?, candidates?, message }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ jobName?, connection, status, buildNumber?, buildUrl?, candidates?, message }' }, render: (_args, value) => textContent(value) },
       async execute(args, exec) {
         const connection = deps.registry.resolve(args.connection).name
         const client = await deps.getClient(connection)
@@ -100,14 +103,16 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
           if (polled.status === 'running') {
             await deps.triggerRegistry?.markScheduled(record.id, polled.buildNumber)
           } else if (polled.status === 'not_scheduled') {
-            await deps.triggerRegistry?.delete(record.sessionId, record.id)
+            await deps.triggerRegistry?.removeUnscheduled(record.id)
           }
         }
+        const buildUrl = polled.status === 'running' ? scheduleBuildUrl(client.endpoint, fullName, polled) : undefined
         return asJson({
           jobName: fullName,
           connection,
           status: polled.status,
           ...(polled.status === 'running' ? { buildNumber: polled.buildNumber } : {}),
+          ...(buildUrl ? { buildUrl } : {}),
           message,
         })
       },
@@ -116,11 +121,11 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_status',
       description:
-        '获取Jenkins构建状态（BuildInfo；buildNumber 缺省为最新构建。触发/重试成功后优先传入返回的 buildNumber，避免并发时取错最新构建）。',
+        '获取Jenkins构建状态（BuildInfo；buildNumber 缺省为最新构建。）。仅在有分析需要时调用，正常任务触发/重试后不需要调用。',
       parameters: {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径（支持模糊解析；未找到或多候选时会报错并列出候选）', required: true },
-        buildNumber: { type: 'integer', description: '构建号（缺省最新）' },
+        buildNumber: { type: 'integer', description: '构建号（缺省最新），若有需要优先传入上下文返回的 buildNumber，避免并发时取错最新构建。' },
       },
       output: { schema: { type: 'json', description: 'BuildInfo' }, render: (_args, value) => textContent(value) },
       async execute(args) {
@@ -223,9 +228,11 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
     defineTool({
       name: 'jenkins_build_retry',
       description:
-        '重试Jenkins构建，复用上次构建的实际参数。重试请求被接受后等待队列项分配执行器，最长 60 秒，不等待构建完成。任何状态下都不要自动重复触发或自动重试；确需重试须先核对状态并得到用户确认。\n' +
-        '返回 status 语义与 jenkins_build_trigger 相同：\n' +
-        '- running：已确认进入执行，直接汇报；buildNumber 可供后续用户主动调用 jenkins_build_status 或 jenkins_build_log 时使用。\n' +
+        '重试Jenkins构建，复用上次构建的实际参数。\n' +
+        '- 重试请求被接受后等待队列项分配执行器，最长 60 秒，不用等待构建完成。\n' +
+        '- 任何状态下都不要自动重复触发或自动重试；确需重试须先核对状态并得到用户确认。\n' +
+        '返回 status：\n' +
+        '- running：已确认进入执行，直接汇报，并默认用 Markdown 列表向用户结构化汇报：任务 `jobName`、连接 `connection`、构建号 `buildNumber`、构建链接（Markdown 链接指向 `buildUrl`）；buildNumber 可供后续用户主动调用 jenkins_build_status 或 jenkins_build_log 时使用。\n' +
         '- timeout：仍在排队，未失败；向用户说明 message 中的排队原因，用户要求时用 jenkins_build_status 不传构建号核对最新构建。\n' +
         '- not_scheduled：队列项在进入执行前消失，未触发成功；先用 jenkins_queue_list 或 jenkins_build_history 核对是否已有构建。\n' +
         '- unknown：重试请求已被接受但无法确认调度结果；先用 jenkins_build_status 不传构建号核对最新构建。\n' +
@@ -236,7 +243,7 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
         connection: { type: 'string', description: '连接名（缺省走默认连接）' },
         jobName: { type: 'string', description: '任务名或路径', required: true },
       },
-      output: { schema: { type: 'json', description: '{ jobName?, connection, status, buildNumber?, candidates?, mode, message }' }, render: (_args, value) => textContent(value) },
+      output: { schema: { type: 'json', description: '{ jobName?, connection, status, buildNumber?, buildUrl?, candidates?, mode, message }' }, render: (_args, value) => textContent(value) },
       async execute(args, exec) {
         const connection = deps.registry.resolve(args.connection).name
         const client = await deps.getClient(connection)
@@ -269,14 +276,16 @@ export function defineBuildTools(deps: JenkinsToolsDeps): ToolDefinition[] {
           if (polled.status === 'running') {
             await deps.triggerRegistry?.markScheduled(record.id, polled.buildNumber)
           } else if (polled.status === 'not_scheduled') {
-            await deps.triggerRegistry?.delete(record.sessionId, record.id)
+            await deps.triggerRegistry?.removeUnscheduled(record.id)
           }
         }
+        const buildUrl = polled.status === 'running' ? scheduleBuildUrl(client.endpoint, fullName, polled) : undefined
         return asJson({
           jobName: fullName,
           connection,
           status: polled.status,
           ...(polled.status === 'running' ? { buildNumber: polled.buildNumber } : {}),
+          ...(buildUrl ? { buildUrl } : {}),
           mode: mode === 'parameters' ? 'parameters' : 'rebuild',
           message,
         })

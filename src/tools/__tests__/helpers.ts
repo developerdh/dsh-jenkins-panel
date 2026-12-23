@@ -12,6 +12,7 @@ import type { JenkinsToolsDeps } from '../shared.js'
 /** 全方法假客户端（按需 override） */
 export function fakeClient(overrides?: Partial<JenkinsClient>): JenkinsClient {
   return {
+    endpoint: 'https://jenkins.example.com',
     listJobs: vi.fn(async () => []),
     getFolderChildren: vi.fn(async () => []),
     getAllJobsRecursive: vi.fn(async () => []),
@@ -60,7 +61,23 @@ export interface ToolTestBed {
   markScheduled: ReturnType<typeof vi.fn>
   syncBuildOutcome: ReturnType<typeof vi.fn>
   removeByBuild: ReturnType<typeof vi.fn>
+  removeUnscheduled: ReturnType<typeof vi.fn>
   deleteRecord: ReturnType<typeof vi.fn>
+  clock: ReturnType<typeof fakeClock>
+}
+
+/** 假时钟：sleep 同步推进 now，避免「sleep 为空操作却按真实 Date.now 判预算」导致测试与实际次数不一致 */
+export function fakeClock(start = 1_000_000) {
+  let t = start
+  return {
+    now: () => t,
+    sleep: async (ms: number) => {
+      t += ms
+    },
+    advance: (ms: number) => {
+      t += ms
+    },
+  }
 }
 
 /** 组装工具层 deps 测试床（client/getClient/listConnections/recordTrigger 均可配置断言） */
@@ -87,7 +104,9 @@ export function createBed(overrides?: Partial<JenkinsToolsDeps>): ToolTestBed {
   const markScheduled = vi.fn(async () => undefined)
   const syncBuildOutcome = vi.fn(async () => 0)
   const removeByBuild = vi.fn(async () => 0)
+  const removeUnscheduled = vi.fn(async () => true)
   const deleteRecord = vi.fn(async () => 1)
+  const clock = fakeClock()
   const deps: JenkinsToolsDeps = {
     registry: createConnectionRegistry({
       defaultConnection: 'prod',
@@ -95,12 +114,12 @@ export function createBed(overrides?: Partial<JenkinsToolsDeps>): ToolTestBed {
     }),
     getClient,
     listConnections,
-    triggerRegistry: { recordTrigger, markScheduled, syncBuildOutcome, removeByBuild, delete: deleteRecord } as unknown as TriggerRegistry,
-    // 单测跳过真实轮询等待（轮询节奏由 shared.test 直测 waitForScheduling）；按需可覆盖
-    schedulePoll: { sleep: async () => {} },
+    triggerRegistry: { recordTrigger, markScheduled, syncBuildOutcome, removeByBuild, removeUnscheduled, delete: deleteRecord } as unknown as TriggerRegistry,
+    // 单测跳过真实轮询等待；sleep 与 now 共用同一假时钟，保证 60s 预算断言与真实时钟一致
+    schedulePoll: { sleep: clock.sleep, now: clock.now },
     ...overrides,
   }
-  return { deps, client, getClient, listConnections, recordTrigger, markScheduled, syncBuildOutcome, removeByBuild, deleteRecord }
+  return { deps, client, getClient, listConnections, recordTrigger, markScheduled, syncBuildOutcome, removeByBuild, removeUnscheduled, deleteRecord, clock }
 }
 
 /** 执行工具（args + 假 exec） */

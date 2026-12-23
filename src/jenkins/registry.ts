@@ -340,6 +340,21 @@ export class TriggerRegistry {
     return removed
   }
 
+  /**
+   * not_scheduled 移除记录：仅当记录仍为 queued 且未确认 buildNumber 时删除；返回是否删除。
+   * 工具最长轮询 60 秒期间，注册表后台轮询可能已认领构建并把记录推进为 running/终态，
+   * 无条件按 id 删除会把已确认的构建记录一并抹掉（与「状态更新不回退既有终态」约束冲突）。
+   * 判断与移除之间无 await，在单线程事件循环内对并发异步调用原子生效。
+   */
+  async removeUnscheduled(id: string): Promise<boolean> {
+    const target = this.records.find((r) => r.id === id)
+    if (!target || target.status !== 'queued' || target.buildNumber != null) return false
+    this.records = this.records.filter((r) => r.id !== id)
+    this.dirty = true
+    await this.save()
+    return true
+  }
+
   /** triggered.list：按工作区/连接/会话（可选）+ 状态过滤 + 分页；counts 恒为「基础作用域」分布（不受 status 影响） */
   list(query: TriggerListQuery = {}): TriggerListResult {
     let scoped = this.records

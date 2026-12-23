@@ -570,6 +570,27 @@ describe('工具侧记录更新（提前写入后的确认/终态同步/删除�
     expect(persisted.some((r) => r.id === target.id)).toBe(false)
     expect(await registry.removeByBuild('prod', 'deploy', 12)).toBe(0)
   })
+
+  it('removeUnscheduled：仅移除仍为 queued 且无 buildNumber 的记录，已推进或终态记录保留', async () => {
+    const registry = await createTriggerRegistry(makeOptions())
+    const plain = await registry.recordTrigger(recordInput({ queueId: 41 }))
+    const promoted = await registry.recordTrigger(recordInput({ queueId: 42 }))
+    const directRunning = await registry.recordTrigger(recordInput({ buildNumber: 9 }))
+
+    // 模拟后台轮询在工具等待期间已认领构建并推进到 running / 终态
+    await registry.markScheduled(promoted.id, 8)
+    await registry.markScheduled(directRunning.id, 9)
+    await registry.syncBuildOutcome({ connection: 'prod', jobName: 'deploy', buildNumber: 9, result: 'ABORTED' })
+
+    expect(await registry.removeUnscheduled(promoted.id)).toBe(false)
+    expect(await registry.removeUnscheduled(directRunning.id)).toBe(false)
+    expect(await registry.removeUnscheduled(plain.id)).toBe(true)
+    expect(await registry.removeUnscheduled('missing-id')).toBe(false)
+
+    const persisted = await diskRecords()
+    expect(persisted.map((r) => r.id).sort()).toEqual([promoted.id, directRunning.id].sort())
+    expect(persisted.find((r) => r.id === promoted.id)).toMatchObject({ status: 'running', buildNumber: 8 })
+  })
 })
 
 // 旧记录 workspaceId 回填的相关用例已随该功能移除（2026-09-11，用户决策）：

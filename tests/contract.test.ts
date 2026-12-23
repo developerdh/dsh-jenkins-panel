@@ -211,15 +211,16 @@ describe('§3 工具返回结构对拍（mock 客户端）', () => {
     bed.client.triggerBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/42/' }))
     bed.client.getQueueItem = vi.fn(async () => ({
       id: 42, task: { name: 'deploy', url: 'u' }, stuck: false, blocked: false, buildable: false, timestamp: 1,
-      executable: { number: 88, url: 'u' },
+      executable: { number: 88, url: 'https://jenkins.example.com/job/project/job/deploy/88/' },
     }))
     const trigger = (await runTool(byName.get('jenkins_build_trigger')!, { jobName: 'deploy' })) as Record<string, unknown>
     expect(trigger).toEqual({
       jobName: 'project/deploy', connection: 'prod',
-      status: 'running', buildNumber: 88, message: expect.any(String),
+      status: 'running', buildNumber: 88, buildUrl: 'https://jenkins.example.com/job/project/job/deploy/88/', message: expect.any(String),
     })
     expect(trigger).not.toHaveProperty('queueId')
     expect(trigger).not.toHaveProperty('queueUrl')
+    expect(trigger.buildUrl).toBe('https://jenkins.example.com/job/project/job/deploy/88/')
 
     bed.client.getBuildStatus = vi.fn(async () => ({ number: 5, url: 'u', building: false, result: 'SUCCESS' as const }))
     const status = (await runTool(byName.get('jenkins_build_status')!, { jobName: 'deploy', buildNumber: 5 })) as Record<string, unknown>
@@ -247,7 +248,7 @@ describe('§3 工具返回结构对拍（mock 客户端）', () => {
     const retry = (await runTool(byName.get('jenkins_build_retry')!, { jobName: 'deploy' })) as Record<string, unknown>
     expect(retry).toEqual({
       jobName: 'project/deploy', connection: 'prod',
-      status: 'running', buildNumber: 88, mode: 'rebuild', message: expect.any(String),
+      status: 'running', buildNumber: 88, buildUrl: 'https://jenkins.example.com/job/project/job/deploy/88/', mode: 'rebuild', message: expect.any(String),
     })
     expect(retry).not.toHaveProperty('queueId')
     expect(retry).not.toHaveProperty('queueUrl')
@@ -619,12 +620,12 @@ describe('偏差登记（对拍发现；不改权威文档，交回流决策）'
     bed.client.retryBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/9/' }))
     bed.client.getQueueItem = vi.fn(async () => ({
       id: 9, task: { name: 'deploy', url: 'u' }, stuck: false, blocked: false, buildable: false, timestamp: 1,
-      executable: { number: 91, url: 'u' },
+      executable: { number: 91, url: 'https://jenkins.example.com/job/project/job/deploy/91/' },
     }))
     const withQueue = await runTool(byName.get('jenkins_build_retry')!, { jobName: 'deploy' }) as Record<string, unknown>
     expect(withQueue).toEqual({
       jobName: 'project/deploy', connection: 'prod',
-      status: 'running', buildNumber: 91, mode: 'rebuild', message: expect.any(String),
+      status: 'running', buildNumber: 91, buildUrl: 'https://jenkins.example.com/job/project/job/deploy/91/', mode: 'rebuild', message: expect.any(String),
     })
     expect(withQueue).not.toHaveProperty('queueId')
   })

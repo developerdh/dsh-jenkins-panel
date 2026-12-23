@@ -6,6 +6,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import { defineBuildTools } from '../builds.js'
+import { JenkinsApiError } from '../../jenkins/client.js'
 import { UNKNOWN_WORKSPACE_ID } from '../../jenkins/registry.js'
 import { createBed, fakeExec, runTool } from './helpers.js'
 
@@ -31,7 +32,7 @@ describe('jenkins_build_trigger', () => {
     bed.client.triggerBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/42/' }))
     bed.client.getQueueItem = vi.fn(async () => ({
       id: 42, task: { name: 'deploy', url: 'u' }, stuck: false, blocked: false, buildable: false, timestamp: 1,
-      executable: { number: 101, url: 'u' },
+      executable: { number: 101, url: 'https://jenkins.example.com/job/project/job/deploy/101/' },
     }))
 
     const value = await runTool(byName.get('jenkins_build_trigger')!, {
@@ -47,6 +48,7 @@ describe('jenkins_build_trigger', () => {
       connection: 'prod',
       status: 'running',
       buildNumber: 101,
+      buildUrl: 'https://jenkins.example.com/job/project/job/deploy/101/',
       message: '已触发并确认进入执行：project/deploy #101（连接 prod）',
     })
     expect(value).not.toHaveProperty('queueId')
@@ -72,7 +74,7 @@ describe('jenkins_build_trigger', () => {
     bed.client.triggerBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/42/' }))
     bed.client.getQueueItem = vi.fn(async () => ({
       id: 42, task: { name: 'deploy', url: 'u' }, stuck: false, blocked: false, buildable: false, timestamp: 1,
-      executable: { number: 7, url: 'u' },
+      executable: { number: 7, url: 'https://jenkins.example.com/job/project/job/deploy/7/' },
     }))
 
     const value = await runTool(byName.get('jenkins_build_trigger')!, { jobName: 'project/deploy' }) as Record<string, unknown>
@@ -81,6 +83,7 @@ describe('jenkins_build_trigger', () => {
       connection: 'prod',
       status: 'running',
       buildNumber: 7,
+      buildUrl: 'https://jenkins.example.com/job/project/job/deploy/7/',
       message: '已触发并确认进入执行：project/deploy #7（连接 prod）',
     })
   })
@@ -104,14 +107,15 @@ describe('jenkins_build_trigger', () => {
       status: 'timeout',
       message: '已等待 60 秒，构建仍在排队：Waiting for next available executor',
     })
-    expect(bed.client.getQueueItem).toHaveBeenCalledTimes(30)
+    // 默认 2s×30 的第 30 刻度落在 t=60s（剩余预算 0），60s 硬预算先生效 → 29 次有效请求
+    expect(bed.client.getQueueItem).toHaveBeenCalledTimes(29)
     expect(bed.client.listQueue).not.toHaveBeenCalled()
     expect(bed.client.getBuildStatus).not.toHaveBeenCalled()
     expect(bed.recordTrigger).toHaveBeenCalledWith(expect.objectContaining({ queueId: 7, params: {} }))
     expect(bed.recordTrigger.mock.calls[0][0]).not.toHaveProperty('buildNumber')
   })
 
-  it('队列项 404 → not_scheduled 且不写触发记录、不暴露 queueId', async () => {
+  it('队列项 404 → not_scheduled：先写 queued 记录后按条件移除、不暴露 queueId', async () => {
     const { bed, byName } = tools()
     bed.client.getAllJobsRecursive = vi.fn(async () => JOBS)
     bed.client.getJobParams = vi.fn(async () => [])
@@ -127,7 +131,8 @@ describe('jenkins_build_trigger', () => {
     })
     expect(bed.client.getQueueItem).toHaveBeenCalledTimes(1)
     expect(bed.recordTrigger).toHaveBeenCalledWith(expect.objectContaining({ queueId: 9 }))
-    expect(bed.deleteRecord).toHaveBeenCalledWith('session-1', 'rec-1')
+    expect(bed.removeUnscheduled).toHaveBeenCalledWith('rec-1')
+    expect(bed.deleteRecord).not.toHaveBeenCalled()
     expect(value).not.toHaveProperty('queueId')
   })
 
@@ -136,7 +141,9 @@ describe('jenkins_build_trigger', () => {
     const trigger = byName.get('jenkins_build_trigger')!
     expect(trigger.description).not.toContain('用户要求取消')
     expect(trigger.description).not.toContain('内部顺序')
-    expect(trigger.description).toContain('用户未指明时直接调用此工具触发构建，不要额外调用其他工具')
+    expect(trigger.description).toContain('优先直接调用此工具触发构建，不要额外调用其他工具')
+    expect(trigger.description).toContain('buildUrl')
+    expect(trigger.description).toContain('Markdown')
     // 全局规则 + 六状态语义
     expect(trigger.description).toContain('任何状态下都不要自动重复触发或自动重试')
     for (const status of ['running', 'timeout', 'not_scheduled', 'unknown', 'not_found', 'ambiguous']) {
@@ -177,7 +184,8 @@ describe('jenkins_build_trigger', () => {
       status: 'unknown',
       message: '触发请求已被接受，但轮询队列状态失败：Jenkins 服务器内部错误，稍后重试',
     })
-    expect(bed.client.getQueueItem).toHaveBeenCalledTimes(30)
+    // 默认 2s×30 的第 30 刻度落在 t=60s（剩余预算 0），60s 硬预算先生效 → 29 次有效请求
+    expect(bed.client.getQueueItem).toHaveBeenCalledTimes(29)
     expect(bed.recordTrigger).toHaveBeenCalledWith(expect.objectContaining({ queueId: 15 }))
   })
 
@@ -373,7 +381,7 @@ describe('build_cancel / delete / retry', () => {
       buildNumber: 5,
       message: '已等待 60 秒，已请求停止但构建仍在运行',
     })
-    expect(bed.client.getBuildStatus).toHaveBeenCalledTimes(30)
+    expect(bed.client.getBuildStatus).toHaveBeenCalledTimes(29)
     expect(timeout).not.toHaveProperty('result')
     expect(bed.syncBuildOutcome).not.toHaveBeenCalled()
 
@@ -388,6 +396,24 @@ describe('build_cancel / delete / retry', () => {
       buildNumber: 5,
       message: '停止请求已被接受，但查询构建状态失败：Jenkins 服务器内部错误，稍后重试',
     })
+  })
+
+  it('cancel 轮询遇到 404 → 立即 unknown 不同步记录，不空转满预算', async () => {
+    const { bed, byName } = tools()
+    bed.client.getAllJobsRecursive = vi.fn(async () => JOBS)
+    bed.client.getBuildStatus = vi.fn(async () => {
+      throw new JenkinsApiError('not-found', '未找到构建，可能已被删除', 404)
+    })
+    const value = await runTool(byName.get('jenkins_build_cancel')!, { jobName: 'deploy', buildNumber: 5 }) as Record<string, unknown>
+    expect(value).toEqual({
+      status: 'unknown',
+      jobName: 'project/deploy',
+      connection: 'prod',
+      buildNumber: 5,
+      message: '停止请求已被接受，但查询构建状态失败：未找到构建，可能已被删除',
+    })
+    expect(bed.client.getBuildStatus).toHaveBeenCalledTimes(1)
+    expect(bed.syncBuildOutcome).not.toHaveBeenCalled()
   })
 
   it('cancel 工具说明明确 canceled/finished 无需再调用 jenkins_build_status', () => {
@@ -443,7 +469,7 @@ describe('build_cancel / delete / retry', () => {
     bed.client.retryBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/8/' }))
     bed.client.getQueueItem = vi.fn(async () => ({
       id: 8, task: { name: 'deploy', url: 'u' }, stuck: false, blocked: false, buildable: false, timestamp: 1,
-      executable: { number: 200, url: 'u' },
+      executable: { number: 200, url: 'https://jenkins.example.com/job/project/job/deploy/200/' },
     }))
     const value = await runTool(byName.get('jenkins_build_retry')!, { jobName: 'project/deploy' }) as Record<string, unknown>
     expect(value).toEqual({
@@ -451,6 +477,7 @@ describe('build_cancel / delete / retry', () => {
       connection: 'prod',
       status: 'running',
       buildNumber: 200,
+      buildUrl: 'https://jenkins.example.com/job/project/job/deploy/200/',
       mode: 'rebuild',
       message: '已重试并确认进入执行：project/deploy #200（连接 prod）',
     })
@@ -470,7 +497,7 @@ describe('build_cancel / delete / retry', () => {
     }))
     bed.client.getQueueItem = vi.fn(async () => ({
       id: 12, task: { name: 'deploy', url: 'u' }, stuck: false, blocked: false, buildable: false, timestamp: 1,
-      executable: { number: 300, url: 'u' },
+      executable: { number: 300, url: 'https://jenkins.example.com/job/project/job/deploy/300/' },
     }))
     const value = (await runTool(byName.get('jenkins_build_retry')!, { jobName: 'project/deploy' })) as Record<string, unknown>
     expect(value).toMatchObject({
@@ -489,7 +516,8 @@ describe('build_cancel / delete / retry', () => {
     const value = await runTool(byName.get('jenkins_build_retry')!, { jobName: 'project/deploy' }) as Record<string, unknown>
     expect(value).toMatchObject({ status: 'not_scheduled', mode: 'rebuild' })
     expect(bed.recordTrigger).toHaveBeenCalledWith(expect.objectContaining({ queueId: 13 }))
-    expect(bed.deleteRecord).toHaveBeenCalledWith('session-1', 'rec-1')
+    expect(bed.removeUnscheduled).toHaveBeenCalledWith('rec-1')
+    expect(bed.deleteRecord).not.toHaveBeenCalled()
   })
 
   it('retry 解析失败与触发同构：ambiguous 带 candidates 与 mode，not_found 不带 candidates', async () => {
@@ -537,7 +565,7 @@ describe('build_cancel / delete / retry', () => {
     bed.client.retryBuild = vi.fn(async () => ({ queueUrl: 'https://jenkins.example.com/queue/item/14/' }))
     bed.client.getQueueItem = vi.fn(async () => ({
       id: 14, task: { name: 'deploy', url: 'u' }, stuck: false, blocked: false, buildable: false, timestamp: 1,
-      executable: { number: 400, url: 'u' },
+      executable: { number: 400, url: 'https://jenkins.example.com/job/project/job/deploy/400/' },
     }))
     const value = await runTool(byName.get('jenkins_build_retry')!, { jobName: 'project/deploy', wait: true, pollInterval: 1, timeout: 10 }) as Record<string, unknown>
     expect(bed.client.getQueueItem).toHaveBeenCalledWith(14, expect.any(Number))
