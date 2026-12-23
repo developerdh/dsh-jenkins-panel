@@ -173,13 +173,14 @@ dsh-jenkins-panel/
 
 ### 3.1 入口与宿主槽位
 
-`src/client/index.tsx` 注册四个 effect（随插件生命周期可逆）：
+`src/client/index.tsx` 注册以下 effect（随插件生命周期可逆）：
 
 | effect | 宿主槽位/服务 | 作用 |
 |---|---|---|
 | `registerPanel` | `sidebarRightTabs.register` + `sidebar.right.pane.tab`（keyed，key=插件 id） | 右侧栏页签类型与正文；类型注册带开始页入口条目 `guide`（order 40） |
-| `registerPanelShortcut` | `ctx.shortcuts.register`（命令 `jenkins.panel`） | 开始页入口的快捷键；键帽由开始页从快捷键目录解析 |
-| `registerEntryIcon` | `sidebar.footer.action`（list，加性） | 左侧栏底部入口，点击开合右侧栏 |
+| `registerPanelEntry` | `main`（keyed，key=`dsh-jenkins-panel`）+ `sidebar.panellist`（id 同上，order 50） | 左侧栏全局面板列表入口（复用 Jenkins 官方图标，与面板头部同源）；入口对应的 `main` 页面是启动器：挂载后立即 `layout.selectPanel(null)` 回到会话并打开右侧栏 Jenkins 页签；两槽就绪才注册入口，旧版宿主无槽位时降级为无入口 |
+| `trackCurrentSession` | `ctx.sidebarRight.mounted` | 持续记忆最近一次有效屏幕会话，供主面板激活时（mounted 为空）回退会话 id |
+| `registerPanelShortcut` | `ctx.shortcuts.register`（命令 `jenkins.panel`） | 面板快捷键：布局服务可用时选择 `main` 主面板，否则打开右侧栏页签；键帽由开始页从快捷键目录解析 |
 | `registerSettingsCard` | `settings.section` | 设置页「Jenkins」分区 |
 | `registerPluginPageConfig` | `plugins.bundle.config` / `plugins.row.config`（keyed） | 插件页直接查看/配置 |
 
@@ -191,11 +192,16 @@ client 侧服务守卫：`slots`、`sessions`、`uiConversation`、`sidebarRight
 
 - 页签两段式注册：先登记页签类型（id/kind = `dsh-jenkins-panel`），再以同一 id 为 key 注册正文；
   正文通过闭包拿到 `ctx`（槽位不传 ctx）。
-- 开合与几何全部由宿主右侧栏承担：打开 `openTab(kind)`，收起 `toggleExpanded()`，
-  状态 `isExpanded()`；插件不自绘面板容器、不干预宿主布局（宽度、层级）。
-- 可见性：读槽位注入的 `useTabInfo().tab.visible`（列展开且本页签激活），作为面板内轮询门控
+- 主面板入口：注册 `main` keyed 槽位（key = 插件 id）与 `sidebar.panellist` 入口（id 相同、
+  order 50）；`sidebar.panellist` 的 id 必须绑定 `main` 页面，因此该页面是**启动器**：挂载后
+  立即 `layout.selectPanel(null)` 返回当前会话，待 `sidebarRight.mounted` 恢复后打开右侧栏
+  Jenkins 页签。面板本体始终在右侧栏展开，不占用中央会话主区域。
+- 开合与几何全部由宿主列承担：右侧栏打开 `openTab(kind)`、收起 `toggleExpanded()`、
+  状态 `isExpanded()`；插件不自绘面板容器、不干预宿主布局。
+- 可见性：右侧栏读槽位注入的 `useTabInfo().tab.visible`（列展开且本页签激活），作为面板内轮询门控
   （总览刷新、日志跟随）。
 - 会话：`ctx.sidebarRight.mounted` 是「屏幕上会话」的官方出口，面板经单一 hook 跟随；
+  主面板激活时宿主将 `mounted` 置空，hook 回退到根级 effect 记忆的最近一次有效会话 id；
   会话切换后总览按会话重取。
 - 开始页入口：页签类型注册里的 `guide` 纯数据（order 40，紧跟官方三张卡），点击按
   `replaceTab` 打开本页签；快捷键命令 `jenkins.panel` 默认桌面 `primary+J`、Web Windows

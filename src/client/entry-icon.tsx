@@ -1,95 +1,154 @@
 /**
- * Jenkins 面板入口（宿主官方槽位，0.1.5 挂载改造）
+ * 面板入口（宿主全局侧栏面板列表 `sidebar.panellist` 启动器）
  *
- * 位置：宿主 **`sidebar.footer.action`**（list 槽位，加性）——左侧栏底部入口，
- * 位置确定、任何会话（含新建会话）都可见。名称「Jenkins面板」；`wide`=展开栏显示文字、
- * narrow（56px rail）只显图标。
+ * 位置：左侧栏全局面板导航列表（与官方插件/插件市场/自动化任务/代码评审/技能库/Jira 同列）。
+ * 交互保留原右侧栏形态：`sidebar.panellist` 的 id 必须绑定一个 `main` keyed 页面，因此入口
+ * 对应的主页面是一个**启动器**——挂载后立即把中央主栏切回会话（`layout.selectPanel(null)`），
+ * 并等右侧栏的屏幕会话恢复后打开右侧栏 Jenkins 页签；面板仍在右侧栏展开，不占会话主区域。
  *
- * 交互（0.1.5 改造）：点击开合**官方右侧栏**——打开 `ctx.sidebarRight.openTab(kind)`，
- * 收起 `ctx.sidebarRight.toggleExpanded()`；active 态读 `isExpanded()`。
- * 0.1.1 的 `panelStore.toggle/isVisible`（自绘容器开关）已随容器一起移除——
- * 开关状态现在是官方列的单一事实源。
+ * 图标：沿用插件原有 Jenkins 官方图标（`JENKINS_ICON_DATA_URL`，与面板头部、开始页卡片同源），
+ * 直接作为侧栏面板行的图标子元素渲染，保留品牌识别度。
  *
- * 与 dsh-eap-todo 共存：两者都注册 `sidebar.footer.action`（list 槽位），不同 id
- * （`dsh-jenkins-panel` vs `eap-todo-entry`）→ 并列共存不冲突，入口竖排共处左侧栏底部。
+ * 两个槽均就绪才注册入口：任一槽离开时撤销入口，避免点击无效入口。
  */
-import { useEffect, useState } from 'react'
-import type { SlotMap } from '@deepseek-ai/dsh-client-ui-slots'
+import { createElement, useLayoutEffect, type ReactElement } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 
-import { isJenkinsPanelOpen, openJenkinsPanel, closeJenkinsPanel } from './panel/mount.js'
+import {
+  JENKINS_ENTRY_LABEL,
+  JENKINS_ENTRY_ORDER,
+  JENKINS_PANEL_ID,
+} from './panel-id.js'
 import { JENKINS_ICON_DATA_URL } from './jenkins-icon.js'
+import { layoutOf } from './layout.js'
+import { openJenkinsPanel } from './panel/mount.js'
 
-const SIDEBAR_FOOTER_SLOT = 'sidebar.footer.action' as keyof SlotMap & string
-
-/** active 态类名（纯函数，可单测）：面板开 → 亮色 */
-export function entryIconClass(active: boolean): string {
-  return active ? 'jenkins_entryIcon jenkins_entryIconActive' : 'jenkins_entryIcon'
+export interface PanelIconProps {
+  /** 侧栏要求边长（宽栏 16 / 窄栏 18） */
+  readonly size?: number
+  /** 当前面板是否选中（由侧栏注入） */
+  readonly active?: boolean
 }
 
-/** 面板开关是否展开（纯函数，供单测）：供 React 状态与官方列状态对齐 */
-export function nextOpenState(current: boolean): boolean {
-  return !current
+/** Jenkins 官方图标（侧栏全局面板列表入口；与面板头部同源） */
+export function JenkinsPanelIcon({ size = 19 }: PanelIconProps): ReactElement {
+  return createElement('img', {
+    src: JENKINS_ICON_DATA_URL,
+    width: size,
+    height: size,
+    alt: '',
+    draggable: false,
+    className: 'jenkins_panelEntryIcon',
+  })
 }
 
 /**
- * 入口图标：点击开关官方右侧栏。
- * active 态不订阅官方 store（避免引入官方内部通道），改为点击后本地翻转 + 轻量轮询校准，
- * 保证「点击 → 高亮」即时、且外部收起（用户点官方 expand/collapse）后能跟随。
+ * 注册全局面板入口（主面板 + 侧栏图标）。
+ *
+ * 两个槽都就绪后才注册 `sidebar.panellist`：主面板未注册时点击入口会触发宿主
+ * `layout.selectPanel` 抛错。槽位不可用（如旧版宿主无 `main`/`sidebar.panellist`）
+ * 时静默降级为无入口；返回 disposer 逆序撤销。
  */
-function JenkinsEntry(props: { wide?: boolean; ctx?: ClientContext }) {
-  const wide = props.wide !== false
-  const ctx = props.ctx
-  const [active, setActive] = useState(() => (ctx ? isJenkinsPanelOpen(ctx) : false))
+export function registerPanelEntry(ctx: ClientContext): () => void {
+  const slots = ctx.slots as unknown as {
+    inject: (name: never, callback: () => () => void) => () => void
+    register: (options: never, component: never) => () => void
+  }
+  let mainReady = false
+  let sidebarReady = false
+  let disposeEntry: (() => void) | null = null
 
-  // 低频校准（500ms）：外部（官方列自身控件）改动后同步高亮；无 ctx/服务时保持本地值
-  useEffect(() => {
-    if (!ctx) return
-    const timer = setInterval(() => setActive(isJenkinsPanelOpen(ctx)), 500)
-    return () => clearInterval(timer)
-  }, [ctx])
-
-  const toggle = () => {
-    if (!ctx) {
-      setActive(nextOpenState)
+  const syncEntry = () => {
+    if (mainReady && sidebarReady && disposeEntry === null) {
+      try {
+        disposeEntry = slots.register(
+          {
+            name: 'sidebar.panellist',
+            id: JENKINS_PANEL_ID,
+            order: JENKINS_ENTRY_ORDER,
+            label: JENKINS_ENTRY_LABEL,
+          } as never,
+          JenkinsPanelIcon as never,
+        )
+      } catch {
+        console.warn('[dsh-jenkins-panel] sidebar.panellist 槽位注册失败（入口降级为无）')
+        disposeEntry = null
+      }
       return
     }
-    if (isJenkinsPanelOpen(ctx)) closeJenkinsPanel(ctx)
-    else openJenkinsPanel(ctx)
-    setActive((prev) => nextOpenState(prev))
+    if ((!mainReady || !sidebarReady) && disposeEntry !== null) {
+      disposeEntry()
+      disposeEntry = null
+    }
   }
 
-  return (
-    <button
-      type="button"
-      className={entryIconClass(active)}
-      data-dsh-jenkins-panel-entry=""
-      aria-label="Jenkins 面板"
-      aria-pressed={active}
-      title="Jenkins 面板"
-      onClick={toggle}
-    >
-      <img src={JENKINS_ICON_DATA_URL} alt="" draggable={false} width={16} height={16} className="jenkins_entryIconImg" />
-      {wide && <span className="jenkins_entryLabel">Jenkins面板</span>}
-    </button>
-  )
-}
-
-/**
- * 注册入口图标（index.tsx 三 effect 之一）：`sidebar.footer.action` 加性槽位（id=dsh-jenkins-panel、
- * label「Jenkins面板」）；slot 类型面未装 → key 断言 + 参数放宽（as never，同既有模式）。
- * 槽位不可用时降级 no-op（不抛错）。返回 disposer。
- */
-export function registerEntryIcon(ctx: ClientContext): () => void {
+  let disposeMain: () => void = () => {}
+  let disposeSidebarInject: () => void = () => {}
   try {
-    return ctx.slots.inject(SIDEBAR_FOOTER_SLOT, () =>
-      ctx.slots.register(
-        { name: SIDEBAR_FOOTER_SLOT, id: 'dsh-jenkins-panel', label: () => 'Jenkins面板', inject: () => ({ ctx }) } as never,
-        JenkinsEntry as never,
-      ),
-    )
+    disposeMain = slots.inject('main' as never, () => {
+      /**
+       * 入口主页面：不作为内容页使用，只负责把交互转回右侧栏。
+       * 先回到当前会话（恢复 sidebarRight.mounted），待屏幕会话就绪后再打开右侧栏页签；
+       * 定时器不随组件卸载清理：切回会话会立即卸载本组件，打开动作必须在卸载后完成。
+       */
+      function PanelLauncher() {
+        useLayoutEffect(() => {
+          const layout = layoutOf(ctx)
+          try {
+            layout?.selectPanel(null)
+          } catch {
+            // 布局切换失败：仍尝试直接打开右侧栏页签
+          }
+          let attempts = 0
+          const tryOpen = () => {
+            attempts += 1
+            let mounted: { getSnapshot?: () => unknown } | undefined
+            try {
+              mounted = ctx.sidebarRight?.mounted
+            } catch {
+              mounted = undefined
+            }
+            const sessionReady = mounted === undefined || mounted.getSnapshot?.() !== undefined
+            if (sessionReady || attempts > 40) {
+              openJenkinsPanel(ctx)
+              return
+            }
+            window.setTimeout(tryOpen, 16)
+          }
+          window.setTimeout(tryOpen, 0)
+        }, [])
+        return null
+      }
+      const dispose = slots.register(
+        { name: 'main', key: JENKINS_PANEL_ID } as never,
+        PanelLauncher as never,
+      )
+      mainReady = true
+      syncEntry()
+      return () => {
+        mainReady = false
+        syncEntry()
+        dispose()
+      }
+    })
+    disposeSidebarInject = slots.inject('sidebar.panellist' as never, () => {
+      sidebarReady = true
+      syncEntry()
+      return () => {
+        sidebarReady = false
+        syncEntry()
+      }
+    })
   } catch {
-    console.warn('[dsh-jenkins-panel] sidebar.footer.action 槽位注册失败（入口降级为无）')
-    return () => {}
+    console.warn('[dsh-jenkins-panel] main 槽位注册失败（入口降级为无）')
+  }
+
+  return () => {
+    disposeSidebarInject()
+    disposeMain()
+    if (disposeEntry !== null) {
+      disposeEntry()
+      disposeEntry = null
+    }
   }
 }

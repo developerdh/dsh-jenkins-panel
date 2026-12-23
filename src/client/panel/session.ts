@@ -1,28 +1,64 @@
 /**
- * 当前会话跟踪（0.2.0 换源改造）
+ * 当前会话跟踪（0.2.0 换源；0.3.0 主面板模式补充回退）
  *
- * 0.1.5：读 `ctx.sessions.list`（ObservableSnapshot）快照的 `current` 字段
- * （原实现内联在 panel-host 的 mountPanel 里，0.1.5 挂载改造时抽为本 hook）。
+ * 0.2.0：会话层改引用计数 retain 模型，`SessionListState` 删除 `current`，
+ * 「屏幕上的会话」的官方出口是 `ctx.sidebarRight.mounted`（主栏为会话 Conversation 时
+ * 当前选中的会话 id）。本 hook 的快照源保持它，仍是全插件唯一的会话源单点。
  *
- * 0.2.0：会话层改引用计数 retain 模型，`SessionListState` **删除 `current` 字段**
- * （官方注释：navigation belongs to view owners）——旧路径在 0.2.0 必然失效。
- * 「屏幕上的会话」的官方唯一语义出口是 `ctx.sidebarRight.mounted`
- * （ObservableSnapshot<string | undefined>：主栏为会话 Conversation 时当前选中的
- * 会话 id，先于 React 渲染变更）。本 hook 快照源**整体切换**到它（升级影响报告
- * §4.6 定案，不采用 session-scoped 标准 prop 方案；对槽位「每会话重挂/复用」的
- * 框架语义差异免疫），仍是全插件唯一的会话源单点——panel-host/store/overview/
- * jobs 全链路经本 hook 自动跟随，无第二处改动。
- *
- * 本 hook 只做「mounted 快照 → 当前会话 id」的 React 绑定，不触碰 store；会话切换后的
- * store 联动由调用方 effect 承担（单一写点）。
+ * 0.3.0：切换到全局主面板（`main` keyed 槽位）时，`sidebarRight.mounted` 会被宿主置为
+ * undefined（官方只在 Conversation 为当前主栏时上报屏幕会话）。主面板内的总览/构建详情
+ * 仍需当前会话 id（按会话隔离触发记录），因此额外保留「最近一次有效会话 id」：
+ * 插件根 effect 持续订阅 mounted 并记忆；主面板挂载时 current 为 undefined 则回退到它。
  */
 import { useSyncExternalStore } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 
-/** 读当前会话 id（无 sidebarRight 服务 / 屏幕上无会话 → undefined） */
+/** 最近一次有效的屏幕会话 id（主面板打开时 sidebarRight.mounted 为空，回退到此值） */
+let lastSessionId: string | undefined
+
+/** 记忆有效会话 id（纯记录；空值不覆盖） */
+export function rememberSessionId(id: string | undefined): void {
+  if (typeof id === 'string' && id !== '') lastSessionId = id
+}
+
+/** 读取最近记忆的会话 id（供单测/调试） */
+export function lastRememberedSessionId(): string | undefined {
+  return lastSessionId
+}
+
+/** 清空记忆（仅单测重置用） */
+export function resetRememberedSessionId(): void {
+  lastSessionId = undefined
+}
+
+/**
+ * 根级会话跟踪（index.tsx effect 调用）：订阅 sidebarRight.mounted 并记住有效值。
+ * 宿主未提供 sidebarRight 或 mounted 时降级为 no-op；返回 disposer。
+ */
+export function trackCurrentSession(ctx: ClientContext): () => void {
+  let mounted: { getSnapshot: () => string | undefined; subscribe: (fn: () => void) => () => void } | undefined
+  try {
+    mounted = ctx.sidebarRight?.mounted
+  } catch {
+    mounted = undefined
+  }
+  if (!mounted) return () => {}
+  const update = () => rememberSessionId(mounted.getSnapshot())
+  update()
+  return mounted.subscribe(update)
+}
+
+/** 读当前会话 id：优先 sidebarRight.mounted；为空时回退最近一次有效会话 */
 export function useSessionId(ctx: ClientContext): string | undefined {
-  const mounted = ctx.sidebarRight?.mounted
+  let mounted: { getSnapshot: () => string | undefined; subscribe: (fn: () => void) => () => void } | undefined
+  try {
+    mounted = ctx.sidebarRight?.mounted
+  } catch {
+    mounted = undefined
+  }
   const subscribe = (onChange: () => void) => (mounted ? mounted.subscribe(onChange) : () => {})
   const getSnapshot = () => (mounted ? mounted.getSnapshot() : undefined)
-  return useSyncExternalStore(subscribe, getSnapshot)
+  const current = useSyncExternalStore(subscribe, getSnapshot)
+  if (current !== undefined) rememberSessionId(current)
+  return current ?? lastSessionId
 }

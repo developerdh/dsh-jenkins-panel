@@ -57,7 +57,15 @@ type PanelTab = 'overview' | 'jobs'
  * `useTabInfo().tab.visible` 派生后传入（官方槽位缺省时兜底 true）；`ctx` 同样由
  * 桥接组件经 apply 闭包传入（槽位框架不向正文组件传 ctx）。
  */
-export function JenkinsPanel({ ctx, visible, sessionId }: { ctx: ClientContext; visible: boolean; sessionId: string | undefined }) {
+export function JenkinsPanel({
+  ctx,
+  visible,
+  sessionId,
+}: {
+  ctx: ClientContext
+  visible: boolean
+  sessionId: string | undefined
+}) {
   const [lastUpdated, setLastUpdated] = useState(() => new Date().toLocaleTimeString('zh-CN', { hour12: false }))
   // 视图 tab + 内容区导航（总览 / 任务 / 任务详情 / 构建详情）
   const [tab, setTab] = useState<PanelTab>('overview')
