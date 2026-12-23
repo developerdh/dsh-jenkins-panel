@@ -4,11 +4,11 @@
 
 ### Requirement: 触发结果返回调度状态
 
-`jenkins_build_trigger` 触发请求被 Jenkins 接受后 SHALL 返回 `jobName`（解析后的完整路径）、`connection`（解析后的连接名）、`status` 与 `message`。`status` 取值为 `running`、`timeout`、`not_scheduled`、`unknown`。结果 MUST NOT 包含 `queueId` 或 `queueUrl`。`status` 为 `running` 时结果 SHALL 包含 `buildNumber`（整数）；其余状态 MUST NOT 包含 `buildNumber`。
+`jenkins_build_trigger` 触发请求被 Jenkins 接受后 SHALL 返回 `jobName`（解析后的完整路径）、`connection`（解析后的连接名）、`status` 与 `message`。`status` 取值为 `running`、`timeout`、`not_scheduled`、`unknown`。结果 MUST NOT 包含 `queueId` 或 `queueUrl`。`status` 为 `running` 时结果 SHALL 包含 `buildNumber`（整数）与 `buildUrl`（完整构建页 URL，优先取队列项 `executable.url`，缺失时按连接端点与任务路径拼接）；其余状态 MUST NOT 包含 `buildNumber` 或 `buildUrl`。
 
 #### Scenario: 确认进入执行
 - **WHEN** 在连接 `prod` 上触发 `project/deploy` 且队列项已分配执行器
-- **THEN** 结果包含 `jobName = project/deploy`、`connection = prod`、`status = running` 与 `buildNumber`
+- **THEN** 结果包含 `jobName = project/deploy`、`connection = prod`、`status = running`、`buildNumber` 与 `buildUrl`
 - **AND** 结果不包含 `queueId`、`queueUrl`
 
 #### Scenario: 等待超时
@@ -103,7 +103,7 @@
 
 #### Scenario: 重试确认进入执行
 - **WHEN** 对 `project/deploy` 执行重试且队列项已分配执行器
-- **THEN** 结果包含 `jobName`、`connection`、`status = running`、`buildNumber` 与 `mode = rebuild`
+- **THEN** 结果包含 `jobName`、`connection`、`status = running`、`buildNumber`、`buildUrl` 与 `mode = rebuild`
 - **AND** 结果不包含 `queueId`、`queueUrl`
 
 #### Scenario: 重试解析失败
@@ -118,7 +118,7 @@
 
 ### Requirement: 触发记录写入规则
 
-触发或重试请求被接受后，工具 SHALL 立即写入状态为 `queued` 的触发记录（取得队列编号时内部记录 `queueId`，不进入工具返回），随后按轮询结果更新：`running` 分支补 `buildNumber` 并推进为 `running`；`timeout` 与 `unknown` 分支保留 `queued` 记录；`not_scheduled` 分支 SHALL 删除该记录；解析失败（`not_found`/`ambiguous`）MUST NOT 写入触发记录。状态更新 SHALL 幂等且不回退既有终态。
+触发或重试请求被接受后，工具 SHALL 立即写入状态为 `queued` 的触发记录（取得队列编号时内部记录 `queueId`，不进入工具返回），随后按轮询结果更新：`running` 分支补 `buildNumber` 并推进为 `running`；`timeout` 与 `unknown` 分支保留 `queued` 记录；`not_scheduled` 分支 SHALL 在该记录仍为 `queued` 且无 `buildNumber` 时删除该记录（若已被轮询推进则保留）；解析失败（`not_found`/`ambiguous`）MUST NOT 写入触发记录。状态更新 SHALL 幂等且不回退既有终态。
 
 #### Scenario: 接受即写排队记录
 - **WHEN** Jenkins 接受触发请求且轮询尚未结束

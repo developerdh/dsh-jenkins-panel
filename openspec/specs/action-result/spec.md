@@ -8,7 +8,7 @@
 
 ### Requirement: 取消构建等待停止结果并回显作用对象
 
-`jenkins_build_cancel` 提交停止请求后 SHALL 轮询构建状态直至停止生效或到达等待上限（与触发同一节奏：首次 2 秒、间隔 2 秒、最多 30 次、最长 60 秒，单次请求超时不超过 5 秒且不超过剩余预算），并返回 `status`、`jobName`（解析后的完整路径）、`connection`（解析后的连接名）、`buildNumber`（实际停止的构建号）与 `message`。`status` 取值：`canceled`（构建终态为 `ABORTED`）、`finished`（停止生效前已自行结束，附带 `result`）、`timeout`（等待上限内仍运行）、`unknown`（停止请求已接受但查询构建状态失败）。结果 MUST NOT 包含 `ok` 或 `displayName`；`result` 仅 `finished` 时返回。确认 `canceled` 或 `finished` 后 SHALL 按 `connection + jobName + buildNumber` 同步对应触发记录（存在时）：`canceled` 记为 `aborted`，`finished` 按 `result` 映射状态；无匹配记录不影响返回。
+`jenkins_build_cancel` 提交停止请求后 SHALL 轮询构建状态直至停止生效或到达等待上限（与触发同一节奏：首次 2 秒、间隔 2 秒、最多 30 次、最长 60 秒，单次请求超时不超过 5 秒且不超过剩余预算），并返回 `status`、`jobName`（解析后的完整路径）、`connection`（解析后的连接名）、`buildNumber`（实际停止的构建号）与 `message`。`status` 取值：`canceled`（构建 `building=false` 且终态为 `ABORTED`）、`finished`（停止生效前已自行结束，`building=false` 并附带 `result`）、`timeout`（等待上限内仍运行）、`unknown`（停止请求已接受但查询构建状态失败，或构建已不存在（404））。结果 MUST NOT 包含 `ok` 或 `displayName`；`result` 仅 `finished` 时返回。确认 `canceled` 或 `finished` 后 SHALL 按 `connection + jobName + buildNumber` 同步对应触发记录（存在时）：`canceled` 记为 `aborted`，`finished` 按 `result` 映射状态；无匹配记录不影响返回。
 
 #### Scenario: 停止指定构建
 - **WHEN** 在连接 `prod` 上停止 `deploy` 的第 12 号构建且构建终态为 `ABORTED`

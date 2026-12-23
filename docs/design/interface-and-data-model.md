@@ -188,14 +188,14 @@ interface SettingsPayload {
 
 | 工具 | 入参 | 返回 |
 |---|---|---|
-| `jenkins_build_trigger` | `connection?`, `jobName`, `parameters?`, `delay?` | `{ jobName?, connection, status, buildNumber?, candidates?, message }`；`status = running\|timeout\|not_scheduled\|unknown\|not_found\|ambiguous`；`jobName` 仅解析成功后返回；`buildNumber` 仅 `running` 返回；`candidates`（`JobMatchInfo[]`，最多 10 条）仅 `ambiguous` 返回；解析失败（`not_found`/`ambiguous`）不触发、不写记录；触发后轮询队列项至确认执行器分配（首轮 2 秒，间隔 2 秒，最多 30 次 / 60 秒），不等待构建完成；不暴露 `queueId`/`queueUrl` |
+| `jenkins_build_trigger` | `connection?`, `jobName`, `parameters?`, `delay?` | `{ jobName?, connection, status, buildNumber?, buildUrl?, candidates?, message }`；`status = running\|timeout\|not_scheduled\|unknown\|not_found\|ambiguous`；`jobName` 仅解析成功后返回；`buildNumber` 与 `buildUrl` 仅 `running` 返回（`buildUrl` 优先取队列项 `executable.url`，缺失时按连接端点与任务路径拼接）；`candidates`（`JobMatchInfo[]`，最多 10 条）仅 `ambiguous` 返回；解析失败（`not_found`/`ambiguous`）不触发、不写记录；触发后轮询队列项至确认执行器分配（首轮 2 秒，间隔 2 秒，最多 30 次 / 60 秒），不等待构建完成；不暴露 `queueId`/`queueUrl`；工具说明要求 `running` 时默认用 Markdown 列表结构化汇报任务、连接、构建号与构建链接 |
 | `jenkins_build_status` | `connection?`, `jobName`, `buildNumber?` | `BuildInfo`（缺省最新） |
 | `jenkins_build_info` | `connection?`, `jobName`, `buildNumber?` | `BuildInfo` 原始 JSON（含 `actions`/`changeSet`） |
 | `jenkins_build_log` | `connection?`, `jobName`, `buildNumber?`, `startLine?`, `limit?`, `tail?` | `LogOutput`；`tail`/`limit` 必带其一，超限追加分页提示 |
 | `jenkins_build_history` | `connection?`, `jobName`, `limit?`, `status?` | `BuildHistory`（`totalCount` 为状态过滤后总数） |
 | `jenkins_build_history_all` | `connection?`, `page?`, `pageSize?`, `perJobLimit?` | `AllBuildHistoryResult`（当前连接全部 Job，按构建时间倒序归并分页） |
-| `jenkins_build_retry` | `connection?`, `jobName` | `{ jobName?, connection, status, buildNumber?, candidates?, mode, message }`；等待语义、`status` 取值、解析失败结果与字段出现条件同 `jenkins_build_trigger`，不暴露 `queueId`/`queueUrl`；`mode` 恒返回（解析失败时取 `rebuild`）：`rebuild` 表示经重建入口触发，`parameters` 表示 `/rebuild` 不可用（未装 Rebuilder 插件）时按上次构建参数重新触发 |
-| `jenkins_build_cancel` | `connection?`, `jobName`, `buildNumber` | `{ status, jobName, connection, buildNumber, result?, message }`；`status = canceled\|finished\|timeout\|unknown`；停止请求提交后轮询构建状态（与触发同一节奏：首轮 2 秒，间隔 2 秒，最多 30 次 / 60 秒）；`result` 仅 `finished` 返回 |
+| `jenkins_build_retry` | `connection?`, `jobName` | `{ jobName?, connection, status, buildNumber?, buildUrl?, candidates?, mode, message }`；等待语义、`status` 取值、解析失败结果与字段出现条件同 `jenkins_build_trigger`，不暴露 `queueId`/`queueUrl`；`mode` 恒返回（解析失败时取 `rebuild`）：`rebuild` 表示经重建入口触发，`parameters` 表示 `/rebuild` 不可用（未装 Rebuilder 插件）时按上次构建参数重新触发 |
+| `jenkins_build_cancel` | `connection?`, `jobName`, `buildNumber` | `{ status, jobName, connection, buildNumber, result?, message }`；`status = canceled\|finished\|timeout\|unknown`；停止请求提交后轮询构建状态（与触发同一节奏：首轮 2 秒，间隔 2 秒，最多 30 次 / 60 秒；终态判定要求 `building=false`，遇 401/403/404 立即返回 `unknown`）；`result` 仅 `finished` 返回 |
 | `jenkins_build_delete` | `connection?`, `jobName`, `buildNumber` | `{ ok, jobName, connection, buildNumber, message }` |
 | `jenkins_build_artifacts` | `connection?`, `jobName`, `buildNumber?` | `Artifact[]` |
 

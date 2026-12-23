@@ -120,15 +120,14 @@ dsh-jenkins-panel/
 
 - 方法与数据模型见 [interface-and-data-model.md §5](./interface-and-data-model.md#5-面板-host-路由)。
 - 与工具同源：同样解析连接与任务名、复用同一解析缓存、同样做错误映射；面板不享受额外权限。
-- 日志强制分页：`build.log` 缺省 `tail=500`，UI 按 200 行尾部 + 分段翻页；实时跟随走
-  `build.log.stream` 增量续传。
+- 日志强制分页：`build.log` 缺省 `tail=500`，面板按 200 行分页（已结束构建默认末页、构建中默认尾部实时跟随）；实时跟随走 `build.log.stream` 增量续传。
 - 路由注册同样经 `ctx.effect` 注销（同层重复注册会直接失败，重载后不得残留）。
 
 ### 2.5 触发记录注册表
 
 「总览」的数据源：记录**对话内触发过的构建**，跨连接混合、按工作区聚合。
 
-- 写入：`jenkins_build_trigger` / `jenkins_build_retry` 在请求被接受时立即写一条 `queued` 元数据（不含日志/产物），轮询确认后补 `buildNumber` 并推进状态；`not_scheduled` 删除该记录。`jenkins_build_cancel` 确认终态后按构建身份同步记录状态，`jenkins_build_delete` 成功后移除对应记录。
+- 写入：`jenkins_build_trigger` / `jenkins_build_retry` 在请求被接受时立即写一条 `queued` 元数据（不含日志/产物），轮询确认后补 `buildNumber` 并推进状态；`not_scheduled` 仅在该记录仍为 `queued` 且无 `buildNumber` 时删除（已被轮询推进的记录保留）。`jenkins_build_cancel` 确认终态后按构建身份同步记录状态，`jenkins_build_delete` 成功后移除对应记录。
 - 持久化：`$DSH_HOME/dsh-jenkins-panel/registry.json`；原子写（tmp + fsync + rename），
   单写链串行化；文件损坏备份为 `.corrupt-<ts>` 后重建空表。
 - 清理：超 TTL 全清；每会话超限时优先淘汰最旧**终态**记录（在途永不淘汰）；写入时、启动时、
@@ -219,9 +218,7 @@ JenkinsPanel               头部（状态更新时间 / 设置入口）
 ```
 
 - 总览与任务为两个常驻视图，进入详情为栈式导航（任务 → 构建），返回逐层回退。
-- 日志视图：尾部 200 行（进入即定位末尾，含已结束构建）+ 分段翻页 + 自动跟随（增量续传，结束自动停）、
-  右下角半透明「回到顶部」悬浮按钮、复制、失败行高亮；
-  时间戳按本地时区显示，控制台噪声（console note / ANSI）在 host 侧已清理。
+- 日志视图：已结束构建默认分页显示末页（从末尾向前每 200 行一页，上一页/下一页/回到最后）；构建中默认尾部 200 行自动跟随，切到分页暂停追加，「实时查看」恢复；右下角半透明悬浮按钮 `↑` 回到顶部 / `↓` 回到底部（构建中 tail 上滚或点 `↑` 离开底部后暂停自动吸底，回到底部附近恢复）；复制、失败行高亮；时间戳按本地时区显示，控制台噪声（console note / ANSI）在 host 侧已清理。
 - 记录失效（构建或任务已不存在）时不再展示原始 404，而是给出归因与「删除该记录」入口。
 
 ### 3.4 触发联动

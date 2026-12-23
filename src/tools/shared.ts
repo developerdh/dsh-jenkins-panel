@@ -160,6 +160,27 @@ export function queueIdFromUrl(queueUrl?: string): number | undefined {
   return match ? Number(match[1]) : undefined
 }
 
+/** Jenkins 构建页 URL 兜底拼接（队列项未返回 executable.url 时使用；与 client.jobPath 同编码口径） */
+export function buildUrlFor(endpoint: string, jobName: string, buildNumber: number): string {
+  const base = endpoint.replace(/\/+$/, '')
+  const path = jobName
+    .split('/')
+    .filter(Boolean)
+    .map((segment) => `/job/${encodeURIComponent(segment)}`)
+    .join('')
+  return `${base}${path}/${buildNumber}/`
+}
+
+/** running 结果的 buildUrl：优先队列项返回值，缺失时按连接端点与任务路径拼接 */
+export function scheduleBuildUrl(
+  endpoint: string | undefined,
+  jobName: string,
+  result: { buildNumber: number; buildUrl?: string },
+): string | undefined {
+  if (result.buildUrl) return result.buildUrl
+  return endpoint ? buildUrlFor(endpoint, jobName, result.buildNumber) : undefined
+}
+
 /* ── 调度确认轮询（触发/重试共用） ───────────────────────────────── */
 
 /** 调度轮询默认参数：首次 2 秒、间隔 2 秒、最多 30 次、最长 60 秒、单次请求超时 5 秒 */
@@ -203,10 +224,10 @@ export function resolveSchedulePollOptions(options?: SchedulePollOptions): Resol
   }
 }
 
-/** 轮询结果（timeout 可带最后观察到的排队原因；unknown 区分缺队列位置与查询失败） */
+/** 轮询结果（timeout 带最后成功观测到的排队原因，尾部查询异常时用 lastPollError 补充；unknown 区分缺队列位置与查询失败） */
 export type SchedulePollResult =
-  | { status: 'running'; buildNumber: number }
-  | { status: 'timeout'; why?: string }
+  | { status: 'running'; buildNumber: number; buildUrl?: string }
+  | { status: 'timeout'; why?: string; lastPollError?: string }
   | { status: 'not_scheduled' }
   | { status: 'unknown'; cause: 'missing-queue' | 'poll-error'; error?: string }
 
@@ -215,6 +236,8 @@ export type SchedulePollResult =
  * 首次轮询在触发后 intervalMs；之后每 intervalMs 一次，最多 maxAttempts 次，
  * 总等待不超过 waitMs（含单次请求耗时）；单次请求超时取 min(requestTimeoutMs, 剩余预算)。
  * 观测到 executable、404 或鉴权错误立即返回，不消耗剩余预算。不等待构建完成。
+ * 注：maxAttempts 是次数上限而非承诺次数——默认 2s×30 的第 30 个刻度落在 60s（剩余预算为 0），
+ * 默认参数下由 waitMs 硬预算先生效。
  */
 export async function waitForScheduling(
   client: Pick<JenkinsClient, 'getQueueItem'>,
@@ -227,8 +250,11 @@ export async function waitForScheduling(
   const now = options?.now ?? Date.now
   const startedAt = now()
   let lastWhy: string | undefined
-  let lastOutcome: 'queued' | 'error' | undefined
-  let lastError: string | undefined
+  let lastPollError: string | undefined
+  // 用递增序号比较最近一次成功/失败观测的先后：同毫秒时钟下时间戳会打平
+  let eventOrder = 0
+  let lastOkOrder = 0
+  let lastErrorOrder = 0
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const budgetBeforeSleep = waitMs - (now() - startedAt)
@@ -241,27 +267,38 @@ export async function waitForScheduling(
     try {
       item = await client.getQueueItem(queueId, timeoutMs)
     } catch (err) {
-      lastOutcome = 'error'
-      lastError = err instanceof Error ? err.message : String(err)
+      lastPollError = err instanceof Error ? err.message : String(err)
+      lastErrorOrder = ++eventOrder
       // 鉴权失败重试无意义，立即终止
       if (err instanceof JenkinsApiError && (err.kind === 'unauthorized' || err.kind === 'forbidden')) {
-        return { status: 'unknown', cause: 'poll-error', error: lastError }
+        return { status: 'unknown', cause: 'poll-error', error: lastPollError }
       }
       continue
     }
     if (item === undefined) return { status: 'not_scheduled' }
     const buildNumber = item.executable?.number
     if (typeof buildNumber === 'number' && Number.isInteger(buildNumber)) {
-      return { status: 'running', buildNumber }
+      const buildUrl = item.executable?.url
+      return {
+        status: 'running',
+        buildNumber,
+        ...(typeof buildUrl === 'string' && buildUrl.length > 0 ? { buildUrl } : {}),
+      }
     }
-    lastOutcome = 'queued'
+    lastOkOrder = ++eventOrder
     lastWhy = typeof item.why === 'string' && item.why.length > 0 ? item.why : undefined
   }
 
-  if (lastOutcome === 'queued') {
-    return lastWhy === undefined ? { status: 'timeout' } : { status: 'timeout', why: lastWhy }
+  // 从未拿到有效队列响应才是持续失败（unknown）；观测到排队但尾部查询失败仍报 timeout 并附异常说明
+  if (lastOkOrder === 0) {
+    return { status: 'unknown', cause: 'poll-error', error: lastPollError ?? '轮询队列状态未取得有效响应' }
   }
-  return { status: 'unknown', cause: 'poll-error', error: lastError ?? '轮询队列状态未取得有效响应' }
+  const tailError = lastErrorOrder > lastOkOrder ? lastPollError : undefined
+  return {
+    status: 'timeout',
+    ...(lastWhy === undefined ? {} : { why: lastWhy }),
+    ...(tailError === undefined ? {} : { lastPollError: tailError }),
+  }
 }
 
 export interface ScheduleMessageInput {
@@ -276,12 +313,13 @@ export interface ScheduleMessageInput {
 export type CancelPollResult =
   | { status: 'canceled' }
   | { status: 'finished'; result: BuildResult }
-  | { status: 'timeout' }
+  | { status: 'timeout'; lastPollError?: string }
   | { status: 'unknown'; error: string }
 
 /**
  * 轮询构建状态直到停止生效或到达等待上限；参数节奏与 waitForScheduling 共用同一组选项与默认值。
- * 构建进入终态：ABORTED → canceled，其余终态 → finished（带 result）。鉴权错误立即 unknown。
+ * 构建进入终态（building=false）：ABORTED → canceled，其余终态 → finished（带 result）。
+ * 鉴权错误与 404（固定构建号不存在/已删除，重试无意义）立即 unknown。
  */
 export async function waitForCancel(
   client: Pick<JenkinsClient, 'getBuildStatus'>,
@@ -293,8 +331,10 @@ export async function waitForCancel(
   const sleepFn = options?.sleep ?? sleep
   const now = options?.now ?? Date.now
   const startedAt = now()
-  let lastOutcome: 'running' | 'error' | undefined
-  let lastError: string | undefined
+  let lastPollError: string | undefined
+  let eventOrder = 0
+  let lastRunningOrder = 0
+  let lastErrorOrder = 0
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     const budgetBeforeSleep = waitMs - (now() - startedAt)
@@ -307,22 +347,33 @@ export async function waitForCancel(
     try {
       info = await client.getBuildStatus(jobName, buildNumber, timeoutMs)
     } catch (err) {
-      lastOutcome = 'error'
-      lastError = err instanceof Error ? err.message : String(err)
-      if (err instanceof JenkinsApiError && (err.kind === 'unauthorized' || err.kind === 'forbidden')) {
-        return { status: 'unknown', error: lastError }
+      lastPollError = err instanceof Error ? err.message : String(err)
+      lastErrorOrder = ++eventOrder
+      if (
+        err instanceof JenkinsApiError &&
+        (err.kind === 'unauthorized' || err.kind === 'forbidden' || err.kind === 'not-found')
+      ) {
+        return { status: 'unknown', error: lastPollError }
       }
       continue
     }
+    // Jenkins 在停止收尾阶段可能已写 result='ABORTED' 但 building 仍为 true（与 registry mapBuildResult 同口径）
     // 构建中 Jenkins 返回 result: null（不是缺字段），必须按终态字符串判定，否则 null 会被误判为 finished
     const result = info.result as BuildResult | null | undefined
-    if (result === 'ABORTED') return { status: 'canceled' }
-    if (typeof result === 'string' && result !== 'IN_PROGRESS') return { status: 'finished', result }
-    lastOutcome = 'running'
+    if (info.building !== true && result === 'ABORTED') return { status: 'canceled' }
+    if (info.building !== true && typeof result === 'string' && result !== 'IN_PROGRESS') {
+      return { status: 'finished', result }
+    }
+    lastRunningOrder = ++eventOrder
   }
 
-  if (lastOutcome === 'error') return { status: 'unknown', error: lastError ?? '查询构建状态未取得有效响应' }
-  return { status: 'timeout' }
+  if (lastRunningOrder === 0) {
+    return { status: 'unknown', error: lastPollError ?? '查询构建状态未取得有效响应' }
+  }
+  return {
+    status: 'timeout',
+    ...(lastErrorOrder > lastRunningOrder && lastPollError !== undefined ? { lastPollError } : {}),
+  }
 }
 
 export interface CancelMessageInput {
@@ -342,7 +393,8 @@ export function buildCancelMessage(input: CancelMessageInput): string {
   }
   if (result.status === 'timeout') {
     const seconds = Math.max(1, Math.round(waitMs / 1000))
-    return `已等待 ${seconds} 秒，已请求停止但构建仍在运行`
+    const tail = result.lastPollError ? `（最近查询异常：${result.lastPollError}）` : ''
+    return `已等待 ${seconds} 秒，已请求停止但构建仍在运行${tail}`
   }
   return `停止请求已被接受，但查询构建状态失败：${result.error}`
 }
@@ -356,7 +408,8 @@ export function buildScheduleMessage(input: ScheduleMessageInput): string {
   }
   if (result.status === 'timeout') {
     const seconds = Math.max(1, Math.round(waitMs / 1000))
-    return `已等待 ${seconds} 秒，构建仍在排队：${result.why ?? 'Jenkins 未给出原因'}`
+    const tail = result.lastPollError ? `（最近查询异常：${result.lastPollError}）` : ''
+    return `已等待 ${seconds} 秒，构建仍在排队：${result.why ?? 'Jenkins 未给出原因'}${tail}`
   }
   if (result.status === 'not_scheduled') {
     return '队列项在执行前已消失，未进入执行（可能被取消或队列项失效）'
