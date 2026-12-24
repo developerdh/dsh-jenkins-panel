@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
+import { DEFAULT_ENABLED_TOOLS, OPTIONAL_TOOLS } from '../../tools/index.js'
 import { credentialRefOf } from '../api.js'
 import {
   connectionBlockState,
@@ -19,10 +20,17 @@ import {
   advancedSummary,
   DEFAULT_ADVANCED,
   DEFAULT_FOLD_STATE,
+  DEFAULT_TOOLS,
   isAdvancedDirty,
+  isToolsDirty,
+  OPTIONAL_TOOL_OPTIONS,
   sanitizeConnectionName,
+  saveReceiptOf,
+  sectionSetOp,
   settingsPayloadOf,
   toAdvancedDraft,
+  toolsOfSection,
+  toolsSummary,
   validateAdvanced,
   validateConnectionName,
   validateSettingsForm,
@@ -240,51 +248,132 @@ describe('advancedSummary（块头摘要）', () => {
 describe('connectionBlockState（表单态显隐：方案 A）', () => {
   const connections = [{ name: 'MAIN' }, { name: 'WH-02' }]
 
-  it('空闲态：显示列表、新增按钮与高级配置块', () => {
-    expect(connectionBlockState({ connections, defaultConnection: 'MAIN', formOpen: false, editing: null })).toEqual({
+  it('空闲态：显示列表、新增按钮与高级配置/AI 工具块', () => {
+    expect(connectionBlockState({ connections, defaultConnection: 'MAIN', formOpen: false, editing: null, tools: DEFAULT_TOOLS })).toEqual({
       meta: '2 个连接 · 默认 MAIN',
       showList: true,
       showAdd: true,
       showAdvanced: true,
+      showTools: true,
+      toolsMeta: '13 个可选 · 4 开',
     })
   })
 
   it('未设默认连接 → 摘要显示「未设」', () => {
-    expect(connectionBlockState({ connections: [], defaultConnection: '', formOpen: false, editing: null }).meta).toBe('0 个连接 · 默认 未设')
+    expect(connectionBlockState({ connections: [], defaultConnection: '', formOpen: false, editing: null, tools: DEFAULT_TOOLS }).meta).toBe('0 个连接 · 默认 未设')
   })
 
-  it('新增态：只留表单（列表/新增按钮/高级配置全部隐藏）', () => {
-    expect(connectionBlockState({ connections, defaultConnection: 'MAIN', formOpen: true, editing: null })).toEqual({
+  it('新增态：只留表单（列表/新增按钮/高级配置与 AI 工具全部隐藏）', () => {
+    expect(connectionBlockState({ connections, defaultConnection: 'MAIN', formOpen: true, editing: null, tools: DEFAULT_TOOLS })).toEqual({
       meta: '新增中',
       showList: false,
       showAdd: false,
       showAdvanced: false,
+      showTools: false,
+      toolsMeta: '13 个可选 · 4 开',
     })
   })
 
   it('编辑态：块头显示正在编辑的连接', () => {
-    expect(connectionBlockState({ connections, defaultConnection: 'MAIN', formOpen: true, editing: 'WH-02' }).meta).toBe('编辑 WH-02')
+    expect(connectionBlockState({ connections, defaultConnection: 'MAIN', formOpen: true, editing: 'WH-02', tools: DEFAULT_TOOLS }).meta).toBe('编辑 WH-02')
+  })
+
+  it('收起态摘要随草稿开关实时变化', () => {
+    const state = connectionBlockState({
+      connections, defaultConnection: 'MAIN', formOpen: false, editing: null,
+      tools: { ...DEFAULT_TOOLS, build_artifacts: true },
+    })
+    expect(state.toolsMeta).toBe('13 个可选 · 5 开')
   })
 })
 
 describe('settingsPayloadOf（路由载荷）', () => {
-  it('连接 + 完整高级配置', () => {
+  it('连接 + 完整高级配置 + 工具开关', () => {
     const payload = settingsPayloadOf({
       defaultConnection: 'MAIN',
       connections: [{ name: 'MAIN', url: 'https://j', timeout: 30_000 }],
       advanced: DEFAULT_ADVANCED,
+      tools: DEFAULT_TOOLS,
     })
     expect(payload).toEqual({
       defaultConnection: 'MAIN',
       connections: [{ name: 'MAIN', url: 'https://j', timeout: 30_000 }],
       analysis: { enabled: true, tailLines: 100 },
       registry: { maxPerSession: 200, ttlDays: 30, pollIntervalMs: 15_000 },
+      tools: DEFAULT_TOOLS,
     })
+  })
+
+  it('未传 tools 时不写入 tools 段（旧调用兼容）', () => {
+    expect(settingsPayloadOf({ defaultConnection: '', connections: [], advanced: DEFAULT_ADVANCED })).not.toHaveProperty('tools')
   })
 })
 
 describe('DEFAULT_FOLD_STATE（折叠块默认状态）', () => {
-  it('连接管理默认展开、高级配置默认收起', () => {
-    expect(DEFAULT_FOLD_STATE).toEqual({ connections: true, advanced: false })
+  it('连接管理默认展开、高级配置与 AI 工具默认收起', () => {
+    expect(DEFAULT_FOLD_STATE).toEqual({ connections: true, advanced: false, tools: false })
+  })
+})
+
+/* ── AI 工具区块（13 个可选工具，默认值与 host 对拍） ── */
+
+describe('AI 工具默认值与元数据', () => {
+  it('客户端 DEFAULT_TOOLS 与 host OPTIONAL_TOOLS / 默认开启集合逐项一致', () => {
+    expect(Object.keys(DEFAULT_TOOLS).sort()).toEqual([...OPTIONAL_TOOLS].sort())
+    expect(OPTIONAL_TOOLS.filter((name) => DEFAULT_TOOLS[name])).toEqual([...DEFAULT_ENABLED_TOOLS])
+  })
+
+  it('13 个开关项中文名唯一、气泡首行是完整 jenkins_* 名、次行是关闭影响', () => {
+    expect(OPTIONAL_TOOL_OPTIONS).toHaveLength(13)
+    expect(new Set(OPTIONAL_TOOL_OPTIONS.map((o) => o.key)).size).toBe(13)
+    expect(new Set(OPTIONAL_TOOL_OPTIONS.map((o) => o.label)).size).toBe(13)
+    for (const opt of OPTIONAL_TOOL_OPTIONS) {
+      const [first, second] = opt.tip.split('\n')
+      expect(first).toBe(`jenkins_${opt.key}`)
+      expect(second).toContain('关闭后')
+      expect(opt.label).not.toContain('jenkins_')
+    }
+  })
+
+  it('破坏性工具说明不可逆后果；view_jobs 指出需同时开启 view_list', () => {
+    expect(OPTIONAL_TOOL_OPTIONS.find((o) => o.key === 'build_delete')?.tip).toContain('不可恢复')
+    expect(OPTIONAL_TOOL_OPTIONS.find((o) => o.key === 'workspace_cleanup')?.tip).toContain('不可恢复')
+    expect(OPTIONAL_TOOL_OPTIONS.find((o) => o.key === 'view_jobs')?.tip).toContain('view_list')
+  })
+})
+
+describe('toolsOfSection / toolsSummary / isToolsDirty（草稿与摘要）', () => {
+  it('字段缺席/非法逐项回落默认', () => {
+    expect(toolsOfSection(undefined)).toEqual(DEFAULT_TOOLS)
+    expect(toolsOfSection({ tools: { build_delete: true, view_list: 'yes' } })).toEqual({
+      ...DEFAULT_TOOLS, build_delete: true,
+    })
+  })
+
+  it('摘要实时反映开启数量', () => {
+    expect(toolsSummary(DEFAULT_TOOLS)).toBe('13 个可选 · 4 开')
+    expect(toolsSummary({ ...DEFAULT_TOOLS, build_delete: true, build_retry: false })).toBe('13 个可选 · 4 开')
+  })
+
+  it('脏检测只比较工具开关', () => {
+    expect(isToolsDirty(DEFAULT_TOOLS, DEFAULT_TOOLS)).toBe(false)
+    expect(isToolsDirty({ ...DEFAULT_TOOLS, build_delete: true }, DEFAULT_TOOLS)).toBe(true)
+  })
+})
+
+describe('sectionSetOp + saveReceiptOf（单次写入与回执）', () => {
+  it('整段根 set 保留未编辑字段并写入工具开关', () => {
+    const op = sectionSetOp({ panel: { defaultWidth: 560 }, tools: { build_retry: false } }, {
+      defaultConnection: 'MAIN', connections: [], advanced: DEFAULT_ADVANCED,
+      tools: { ...DEFAULT_TOOLS, build_delete: true },
+    })
+    expect(op.value.panel).toEqual({ defaultWidth: 560 })
+    expect((op.value.tools as Record<string, boolean>).build_delete).toBe(true)
+    expect((op.value.tools as Record<string, boolean>).view_jobs).toBe(false)
+  })
+
+  it('宿主 configEditor 缺席时回执明确需手动重载', () => {
+    expect(saveReceiptOf(false)).toBe('已保存，插件重载后生效')
+    expect(saveReceiptOf(true)).toBe('已保存，需手动重载插件后生效')
   })
 })

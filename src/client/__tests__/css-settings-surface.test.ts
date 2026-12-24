@@ -103,4 +103,18 @@ describe('折叠块与覆盖层', () => {
     expect(css).toContain('@container (max-width: 640px)')
     expect(css).not.toMatch(/@media[^{]*max-width:\s*640px[^{]*\{\s*\.jenkins_settingsSheet/)
   })
+
+  it('AI 工具栅格在设置页保持两列，仅容器极窄（240px）才降单列', () => {
+    expect(ruleBody(css, '.jenkins_settingsCard')).toContain('container-type: inline-size')
+    expect(() => ruleBody(css, '.jenkins_toolGrid')).not.toThrow()
+    expect(css).toContain('@container (max-width: 240px)')
+    expect(css).toMatch(/@container \(max-width: 240px\)\s*\{[^}]*\.jenkins_settingsCard \.jenkins_toolGrid/)
+    expect(css).toMatch(/@container \(max-width: 240px\)\s*\{[^}]*\.jenkins_settingsSheet \.jenkins_toolGrid/)
+    expect(css).not.toMatch(/@container \(max-width: 640px\)\s*\{[^}]*\.jenkins_settingsSheet \.jenkins_fields\s*\{/s)
+    expect(css).toMatch(/@container \(max-width: 640px\)\s*\{[^}]*\.jenkins_settingsSheet \.jenkins_fields:not\(\.jenkins_toolGrid\)/)
+  })
+
+  it('工具说明气泡按 \n 分行显示工具名与关闭影响', () => {
+    expect(ruleBody(css, '.jenkins_tooltip')).toContain('white-space: pre-line')
+  })
 })

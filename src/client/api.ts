@@ -395,6 +395,9 @@ export interface ConnectionMeta {
   timeout: number
 }
 
+/** 可选 AI 工具开关（键 = 工具去掉 jenkins_ 前缀名；缺省回落插件默认） */
+export type ToolSwitches = Record<string, boolean>
+
 /** 连接设置（settings.get/update 形状；token 走凭据服务） */
 export interface JenkinsSettings {
   defaultConnection: string
@@ -403,6 +406,10 @@ export interface JenkinsSettings {
   analysis?: { enabled: boolean; tailLines: number }
   /** 高级配置：触发记录注册表（缺席 = 采用插件默认值） */
   registry?: { maxPerSession: number; ttlDays: number; pollIntervalMs: number }
+  /** 可选 AI 工具开关（缺席项回落插件默认） */
+  tools?: ToolSwitches
+  /** settings.get 回执：宿主 configEditor 缺席 → 保存走 settings.json，需手动重载插件 */
+  requiresManualReload?: boolean
 }
 
 /** 未保存连接测试参数（conn.test 内联；不带 connection 名时按 url 直连） */

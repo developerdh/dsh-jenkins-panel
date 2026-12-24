@@ -6,11 +6,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { Readable } from 'node:stream'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { apply, assertConnectionNamesUnique, Config, type ConfigShape } from '../index.js'
+import { DEFAULT_ENABLED_TOOLS, OPTIONAL_TOOLS, toolSwitchesOf } from '../tools/index.js'
 
 const VALID_CONFIG: ConfigShape = {
   defaultConnection: 'prod',
@@ -21,6 +23,7 @@ const VALID_CONFIG: ConfigShape = {
   panel: { defaultWidth: 560 },
   registry: { maxPerSession: 200, ttlDays: 30, pollIntervalMs: 15_000 },
   analysis: { enabled: true, tailLines: 100 },
+  tools: toolSwitchesOf(undefined),
 }
 
 function mockCtx() {
@@ -92,6 +95,14 @@ describe('Config（Schemastery Schema：默认值与字符集 pattern）', () =>
     expect('token' in config).toBe(false)
   })
 
+  it('tools 段逐项声明 13 个可选工具默认值（4 开 9 关）', () => {
+    const config = Config({} as ConfigShape)
+    expect(Object.keys(config.tools).sort()).toEqual([...OPTIONAL_TOOLS].sort())
+    expect(config.tools).toEqual(toolSwitchesOf(undefined))
+    expect(OPTIONAL_TOOLS.filter((name) => config.tools[name])).toEqual([...DEFAULT_ENABLED_TOOLS])
+    expect(Config({ ...VALID_CONFIG, tools: { build_delete: true } } as ConfigShape).tools.build_delete).toBe(true)
+  })
+
   it('fills timeout default and keeps valid names (incl. dash/underscore)', () => {
     const config = Config(VALID_CONFIG)
     expect(config.connections[0].timeout).toBe(30_000)
@@ -127,8 +138,34 @@ describe('apply()（双重校验 + 完整接线）', () => {
   it('accepts valid config and registers tools + routes', async () => {
     const ctx = mockCtx()
     await expect(apply(ctx, VALID_CONFIG)).resolves.toBeUndefined()
-    expect(ctx.tools.register).toHaveBeenCalled()
+    expect(ctx.tools.register).toHaveBeenCalledTimes(15)
     expect(ctx.webServer.register).toHaveBeenCalled()
+  })
+
+  it('旧载荷（无 tools 段）按默认注册 15 个；settings.get 回传工具开关与重载提示', async () => {
+    const ctx = mockCtx()
+    const legacy = { ...VALID_CONFIG, tools: undefined } as unknown as ConfigShape
+    await apply(ctx, legacy)
+    expect(ctx.tools.register).toHaveBeenCalledTimes(15)
+    const route = (ctx.webServer.register as ReturnType<typeof vi.fn>).mock.calls[0][0] as {
+      handler: (req: unknown, res: unknown) => Promise<void>
+    }
+    let payload: Record<string, unknown> = {}
+    const res = {
+      setHeader() {},
+      end(text: string) { payload = JSON.parse(text) as Record<string, unknown> },
+    }
+    const req = Object.assign(Readable.from([JSON.stringify({})]), { method: 'POST', url: '/jenkins/api/settings.get' })
+    await route.handler(req, res)
+    expect(payload.ok).toBe(true)
+    expect((payload.value as { tools?: unknown }).tools).toEqual(toolSwitchesOf(undefined))
+    expect((payload.value as { requiresManualReload?: boolean }).requiresManualReload).toBe(true)
+  })
+
+  it('关闭默认开启的工具后按开关裁剪注册集合', async () => {
+    const ctx = mockCtx()
+    await apply(ctx, { ...VALID_CONFIG, tools: { ...VALID_CONFIG.tools, build_retry: false, connection_list: false } })
+    expect(ctx.tools.register).toHaveBeenCalledTimes(13)
   })
 
   it('fails loud on case-insensitive duplicate names before registering tools', async () => {

@@ -1,7 +1,7 @@
 /**
  * dsh-jenkins-panel host 入口（docs/design/architecture.md §2.1/§4）
  *
- * - `Config`：Schemastery Schema（defaultConnection/connections/panel/registry/analysis 五段，
+ * - `Config`：Schemastery Schema（defaultConnection/connections/panel/registry/analysis/tools 六段，
  * 落地；连接名字符集由 `.pattern()` 校验，fail-loud）；
  * - `assertConnectionNamesUnique`：连接名**大小写不敏感唯一**校验（fail-loud，重名清单）；
  * - `apply()`（完整接线）：① 唯一性校验 → ② `createConnectionRegistry`
@@ -35,7 +35,7 @@ import { migrateLegacyDataDir } from './jenkins/legacy-migration.js'
 import { createTriggerRegistry, registryFile, type TriggerRecord } from './jenkins/registry.js'
 import { resolveWorkspaceIdOfSession, type WorkspaceRegistryLike } from './jenkins/workspace-resolve.js'
 import { registerJenkinsRoutes } from './routes.js'
-import { registerJenkinsTools } from './tools/index.js'
+import { enabledToolNames, registerJenkinsTools, toolSwitchesOf, type ToolSwitches } from './tools/index.js'
 
 export const name = 'dsh-jenkins-panel'
 
@@ -75,6 +75,8 @@ export interface ConfigShape {
     /** 初始拉取日志的行数提示（注入会话的分析任务书带给模型） */
     tailLines: number
   }
+  /** 可选 AI 工具开关（常驻工具不在此；字段缺席由 Schema 默认兜底） */
+  tools: ToolSwitches
 }
 
 /** 配置即 Schemastery Schema：非法配置 fail-loud（architecture §2.1/§6 双重校验之一：字符集） */
@@ -107,6 +109,22 @@ export const Config: Schema<ConfigShape> = Schema.object({
   analysis: Schema.object({
     enabled: Schema.boolean().default(true), // 默认开：失败后自动在触发会话里分析原因
     tailLines: Schema.number().default(100), // 分析任务书建议的首拉日志行数
+  }),
+  // 可选 AI 工具开关（4 默认开、9 默认关；常驻工具由 REQUIRED_TOOLS 固定，不进 Config）
+  tools: Schema.object({
+    build_retry: Schema.boolean().default(true),
+    build_cancel: Schema.boolean().default(true),
+    queue_cancel: Schema.boolean().default(true),
+    connection_list: Schema.boolean().default(true),
+    build_history_all: Schema.boolean().default(false),
+    build_delete: Schema.boolean().default(false),
+    build_artifacts: Schema.boolean().default(false),
+    workspace_info: Schema.boolean().default(false),
+    workspace_cleanup: Schema.boolean().default(false),
+    folder_list: Schema.boolean().default(false),
+    view_list: Schema.boolean().default(false),
+    view_jobs: Schema.boolean().default(false),
+    connection_test: Schema.boolean().default(false),
   }),
 })
 
@@ -232,10 +250,11 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
     watchAlways: config.analysis.enabled,
     onBuildFailed: (record) => (handleBuildFailed ? handleBuildFailed(record) : undefined),
   })
-  /** 高级配置的生效值：持久化里缺席的字段回落 Config（旧 settings.json 只有连接二字段） */
+  /** 高级配置与工具开关的生效值：持久化里缺席的字段回落 Config（旧设置没有这些字段） */
   const advancedOf = (settings: SettingsPayload) => ({
     analysis: settings.analysis ?? config.analysis,
     registry: settings.registry ?? config.registry,
+    tools: toolSwitchesOf(settings.tools ?? config.tools),
   })
   /**
    * 高级配置保存后**立即生效**（不等插件重载）：
@@ -266,14 +285,18 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
   }, 'dsh-jenkins-panel: trigger registry lifecycle')
   // ⑧ 工具注册（triggerRegistry 接线：build_trigger/retry 成功时写总览记录 + 工作区解析；
   //   listConnections 接线：jenkins_connection_list 枚举连接清单，与 conn.list 路由同源）
-  registerJenkinsTools(ctx, {
-    registry,
-    getClient,
-    jobCache,
-    triggerRegistry,
-    workspaceOf,
-    listConnections: () => listConnections(registry, ctx.credentials),
-  })
+  registerJenkinsTools(
+    ctx,
+    {
+      registry,
+      getClient,
+      jobCache,
+      triggerRegistry,
+      workspaceOf,
+      listConnections: () => listConnections(registry, ctx.credentials),
+    },
+    enabledToolNames(advancedOf(currentSettings).tools),
+  )
   // ⑨ /jenkins/api/* 路由：面板取数；workspace='current' 解析当前工作区，conn.list 数据源 = listConnections 绑定
   registerJenkinsRoutes(ctx, {
     registry,
@@ -285,7 +308,12 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
     resolveWorkspaceId,
     workspaceNameOf,
     settings: {
-      get: async () => currentSettings,
+      // editor 缺席时降级写 settings.json，不触发插件重载；如实告知客户端
+      get: async () => ({
+        ...currentSettings,
+        tools: advancedOf(currentSettings).tools,
+        requiresManualReload: !editor,
+      }),
       update: async (next) => {
         assertConnectionNamesUnique(next.connections)
         currentSettings = next

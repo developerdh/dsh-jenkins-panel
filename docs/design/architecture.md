@@ -102,6 +102,7 @@ dsh-jenkins-panel/
 24 个工具，分三组注册（jobs 5 / builds 10 / ops 9），统一收在一个 `ctx.effect` 内，
 卸载时逆序注销（`ctx.tools.register` 返回的 disposer 是唯一注销通道）。
 
+- 可用性分层：`REQUIRED_TOOLS`（11 个常驻工具，含失败自动分析依赖的 `jenkins_build_log` 与 `jenkins_build_info`）恒注册；`OPTIONAL_TOOLS`（13 个可选工具）仅在 `Config.tools` 对应布尔开关为 `true` 时注册（默认 4 开、9 关，默认注入 15 个）。`registerJenkinsTools` 在注册层过滤，`define*Tools` 保持返回全量；开关随配置写入经插件重载重建工具注册表，不要求重启 dsh 或 profile。
 - 依赖（`JenkinsToolsDeps`）：连接注册表、`getClient`、解析缓存、触发记录注册表、工作区解析、连接清单数据源。
 - 每个工具带可选 `connection`；`jenkins_connection_list` 例外（枚举全部连接，无 `connection`）。
 - 名称解析统一走 `resolver.ts`：完整路径直查 → 查询缓存命中后轻量验证 → 树缓存/遍历 → 评分；
@@ -161,10 +162,11 @@ dsh-jenkins-panel/
 2. 兜底：宿主未提供 ConfigEditor 时，退化为「文件优先」的内存合并与写盘。
 
 - 路径：`$DSH_HOME/dsh-jenkins-panel/settings.json`；旧包名目录 `dsh-jenkins/` 启动时一次性搬迁。
-- 载荷：`defaultConnection`、`connections`、可选 `analysis`、可选 `registry`；高级字段「缺席」
-  表示从未持久化（由 Config 决定），不得补 0/补空。
+- 载荷：`defaultConnection`、`connections`、可选 `analysis`、可选 `registry`、可选 `tools`；缺席
+  表示从未持久化（由 Config 决定），不得补 0/补空或视为关闭。
 - 运行时生效：`settings.update` 保存后立即 reload 连接注册表，并按新值重挂轮询定时器与
-  失败分析 handler，无需重载插件；带 ConfigEditor 时随后由宿主以 Config 为准再 apply 一次（幂等）。
+  失败分析 handler，无需重载插件；工具开关在带 ConfigEditor 时随宿主以 Config 为准再 apply 一次生效（幂等），
+  ConfigEditor 缺席时写 `settings.json` 需手动重载插件，保存回执据实说明。
 
 ---
 
@@ -229,8 +231,10 @@ JenkinsPanel               头部（状态更新时间 / 设置入口）
 
 ### 3.5 设置界面
 
-- 设置卡两个折叠块：**连接管理**（默认展开：连接列表 + 新增/编辑表单）与
-  **高级配置**（默认收起：`analysis.*`、`registry.*` 五项）。
+- 设置卡三个折叠块：**连接管理**（默认展开：连接列表 + 新增/编辑表单）、
+  **高级配置**（默认收起：`analysis.*`、`registry.*` 五项）与
+  **AI 工具**（默认收起：13 个可选工具开关，头部显示「N 个可选 · M 开」摘要，气泡说明完整工具名与关闭影响）。
+  高级配置与 AI 工具共用草稿、未保存标记与同一次写入。
 - 连接卡片的 Token 只显示「已设置/未设置」，写入走凭据服务 credential-ref；删除连接时尝试
   清理对应凭据（不可写层跳过并提示）。
 - 插件页配置与设置卡片复用同一组件，两条数据通路：宿主 `form` 就绪时原生提交；
@@ -244,7 +248,7 @@ JenkinsPanel               头部（状态更新时间 / 设置入口）
 Config（配置，非敏感）                    credentials（凭据，host only）
 ├─ defaultConnection                    ├─ JENKINS_TOKEN_PROD → ****
 ├─ connections[]: {name,url,username,timeout}
-├─ registry / analysis                  └─ JENKINS_TOKEN_TEST → ****
+├─ registry / analysis / tools          └─ JENKINS_TOKEN_TEST → ****
 └─ panel（历史字段）
 ```
 

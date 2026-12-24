@@ -618,6 +618,44 @@ describe('settings.get / settings.update / conn.test inline', () => {
     expect(update).not.toHaveBeenCalled()
   })
 
+  it('一次 settings.update 同时写入高级配置与工具开关；非法 tools 不落库', async () => {
+    const bed = createBed()
+    const update = vi.fn(async () => {})
+    bed.deps.settings = { get: vi.fn(async () => ({ defaultConnection: '', connections: [] })), update }
+    const res = await invoke(bed.route, 'POST', '/jenkins/api/settings.update', {
+      defaultConnection: 'prod',
+      connections: [{ name: 'prod', url: 'https://j.example.com', timeout: 30_000 }],
+      analysis: { enabled: false, tailLines: 200 },
+      registry: { maxPerSession: 100, ttlDays: 7, pollIntervalMs: 5_000 },
+      tools: { build_delete: true, view_list: false },
+    })
+    expect(res.payload).toMatchObject({ ok: true })
+    expect(update).toHaveBeenCalledWith({
+      defaultConnection: 'prod',
+      connections: [{ name: 'prod', url: 'https://j.example.com', timeout: 30_000 }],
+      analysis: { enabled: false, tailLines: 200 },
+      registry: { maxPerSession: 100, ttlDays: 7, pollIntervalMs: 5_000 },
+      tools: { build_delete: true, view_list: false },
+    })
+
+    update.mockClear()
+    const bad = await invoke(bed.route, 'POST', '/jenkins/api/settings.update', {
+      defaultConnection: '', connections: [], tools: { build_delete: 1 },
+    })
+    expect(bad.payload).toMatchObject({ ok: false, error: expect.stringContaining('tools.build_delete') })
+    expect(update).not.toHaveBeenCalled()
+  })
+
+  it('settings.get 原样回传 requiresManualReload 标记', async () => {
+    const bed = createBed()
+    bed.deps.settings = {
+      get: vi.fn(async () => ({ defaultConnection: '', connections: [], requiresManualReload: true })),
+      update: vi.fn(async () => {}),
+    }
+    const res = await invoke(bed.route, 'POST', '/jenkins/api/settings.get', {})
+    expect(res.payload).toMatchObject({ ok: true, value: { requiresManualReload: true } })
+  })
+
   it('conn.test supports unsaved inline connection (url/token) without resolving by name', async () => {
     const bed = createBed()
     // 内联路径构造真实 JenkinsClient（不注入 fake），无真实服务器 → 返回连接失败；
