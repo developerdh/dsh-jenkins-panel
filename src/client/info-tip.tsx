@@ -87,15 +87,17 @@ export function placeTooltip(
 }
 
 export interface InfoTipProps {
-  /** 气泡文案（纯文本，不解析 HTML） */
+  /** 气泡文案（纯文本，不解析 HTML；`\n` 换行） */
   text: string
+  /** 图标的无障碍名称 */
+  label?: string
 }
 
 /**
  * 说明图标 + 气泡。图标可 Tab 聚焦（`aria-describedby` 指向气泡，`role="tooltip"`），
  * 键盘用户同样能读到说明。
  */
-export function InfoTip({ text }: InfoTipProps) {
+export function InfoTip({ text, label = '字段说明' }: InfoTipProps) {
   const id = useId()
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const tipRef = useRef<HTMLDivElement | null>(null)
@@ -151,7 +153,7 @@ export function InfoTip({ text }: InfoTipProps) {
         ref={buttonRef}
         type="button"
         className="jenkins_infoTip"
-        aria-label="字段说明"
+        aria-label={label}
         aria-describedby={open ? id : undefined}
         onMouseEnter={() => setOpen(true)}
         onMouseLeave={() => setOpen(false)}

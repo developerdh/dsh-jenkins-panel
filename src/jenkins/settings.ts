@@ -21,6 +21,7 @@
 import { dirname, join } from 'node:path'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 
+import { OPTIONAL_TOOLS, type ToolSwitches } from '../tools/index.js'
 import type { JenkinsConnectionMeta } from './connection.js'
 
 /** 失败自动分析配置（Config.analysis 的持久化子集） */
@@ -36,7 +37,7 @@ export interface RegistrySettings {
   pollIntervalMs: number
 }
 
-/** 插件设置载荷：连接 + 可选高级配置（token 不在此） */
+/** 插件设置载荷：连接 + 可选高级配置 + 可选工具开关（token 不在此） */
 export interface SettingsPayload {
   defaultConnection: string
   connections: JenkinsConnectionMeta[]
@@ -44,6 +45,8 @@ export interface SettingsPayload {
   analysis?: AnalysisSettings
   /** 缺席 = 未持久化过（由 Config 决定） */
   registry?: RegistrySettings
+  /** 可选工具开关；字段缺席 = 未持久化过（由 Config 决定，不视为关闭） */
+  tools?: Partial<ToolSwitches>
 }
 
 /** 高级配置取值边界（与客户端校验、文档口径一致；越界由路由层钳制） */
@@ -74,16 +77,17 @@ export function clampAdvancedNumber(value: unknown, field: string, min: number, 
 }
 
 /**
- * 归一请求里的高级配置（路由层与单测共用）：
+ * 归一请求里的高级配置与工具开关（路由层与单测共用）：
  * - 字段缺席 → 不出现在结果里（不写入、不覆盖）；
  * - 字段在场但形状非法 → 抛错（fail-loud，路由转成用户可读文案）；
- * - 数值越界 → 钳制到 `ADVANCED_LIMITS`。
+ * - 数值越界 → 钳制到 `ADVANCED_LIMITS`；tools 只接受 OPTIONAL_TOOLS 中的布尔字段。
  */
-export function normalizeAdvanced(raw: { analysis?: unknown; registry?: unknown }): {
+export function normalizeAdvanced(raw: { analysis?: unknown; registry?: unknown; tools?: unknown }): {
   analysis?: AnalysisSettings
   registry?: RegistrySettings
+  tools?: Partial<ToolSwitches>
 } {
-  const out: { analysis?: AnalysisSettings; registry?: RegistrySettings } = {}
+  const out: { analysis?: AnalysisSettings; registry?: RegistrySettings; tools?: Partial<ToolSwitches> } = {}
   if (raw.analysis !== undefined) {
     const a = raw.analysis
     if (typeof a !== 'object' || a === null) throw new Error('高级配置非法：analysis 必须是对象')
@@ -114,12 +118,25 @@ export function normalizeAdvanced(raw: { analysis?: unknown; registry?: unknown 
       ),
     }
   }
+  if (raw.tools !== undefined) {
+    const t = raw.tools
+    if (typeof t !== 'object' || t === null) throw new Error('高级配置非法：tools 必须是对象')
+    const source = t as Record<string, unknown>
+    const tools: Partial<ToolSwitches> = {}
+    for (const name of OPTIONAL_TOOLS) {
+      const value = source[name]
+      if (value === undefined) continue
+      if (typeof value !== 'boolean') throw new Error(`高级配置非法：tools.${name} 必须是布尔值`)
+      tools[name] = value
+    }
+    if (Object.keys(tools).length > 0) out.tools = tools
+  }
   return out
 }
 
-/** 从任意 JSON 值里容错读取高级配置（文件损坏/字段非法 → undefined，绝不抛错） */
-function readAdvanced(parsed: Partial<SettingsPayload>): Pick<SettingsPayload, 'analysis' | 'registry'> {
-  const out: Pick<SettingsPayload, 'analysis' | 'registry'> = {}
+/** 从任意 JSON 值里容错读取高级配置与工具开关（文件损坏/字段非法 → undefined，绝不抛错） */
+function readAdvanced(parsed: Partial<SettingsPayload>): Pick<SettingsPayload, 'analysis' | 'registry' | 'tools'> {
+  const out: Pick<SettingsPayload, 'analysis' | 'registry' | 'tools'> = {}
   try {
     if (parsed.analysis !== undefined) out.analysis = normalizeAdvanced({ analysis: parsed.analysis }).analysis
   } catch {
@@ -127,6 +144,11 @@ function readAdvanced(parsed: Partial<SettingsPayload>): Pick<SettingsPayload, '
   }
   try {
     if (parsed.registry !== undefined) out.registry = normalizeAdvanced({ registry: parsed.registry }).registry
+  } catch {
+    /* 同上 */
+  }
+  try {
+    if (parsed.tools !== undefined) out.tools = normalizeAdvanced({ tools: parsed.tools }).tools
   } catch {
     /* 同上 */
   }
@@ -214,17 +236,19 @@ export async function writeSettingsToConfig(
     }
     if (next.analysis) merged.analysis = { ...asObject(current.analysis), ...next.analysis }
     if (next.registry) merged.registry = { ...asObject(current.registry), ...next.registry }
+    if (next.tools) merged.tools = { ...asObject(current.tools), ...next.tools }
     return merged
   })
 }
 
-/** 文件值优先、Config 兜底（仅在 editor 缺席时使用）：高级字段缺席时回落 Config */
+/** 文件值优先、Config 兜底（仅在 editor 缺席时使用）：高级字段与工具开关缺席时回落 Config */
 function mergeFileOverConfig(saved: SettingsPayload, fallback: SettingsPayload): SettingsPayload {
   return {
     defaultConnection: saved.defaultConnection,
     connections: saved.connections,
     analysis: saved.analysis ?? fallback.analysis,
     registry: saved.registry ?? fallback.registry,
+    tools: saved.tools ?? fallback.tools,
   }
 }
 

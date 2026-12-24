@@ -44,9 +44,9 @@ export interface JenkinsRoutesDeps {
   resolveWorkspaceId?: (sessionId: string) => Promise<string | undefined>
   /** 工作区 id → 当前显示名（实时名，改名联动）；未知 id / 缺省 → fallback */
   workspaceNameOf?: (workspaceId: string | undefined, fallback?: string) => string | undefined
-  /** 插件设置读写（连接 + 高级配置；JSON 文件/Config 持久化 + registry.reload；缺省返回未接线错误） */
+  /** 插件设置读写（连接 + 高级配置 + 工具开关；JSON 文件/Config 持久化 + registry.reload；缺省返回未接线错误） */
   settings?: {
-    get: () => Promise<SettingsPayload>
+    get: () => Promise<SettingsPayload & { requiresManualReload?: boolean }>
     update: (settings: SettingsPayload) => Promise<void>
   }
 }
@@ -233,16 +233,16 @@ async function connTest(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ ok:
   }
 }
 
-/** settings.get：插件设置读取（连接 + 高级配置；token 不在此） */
-async function getSettings(deps: JenkinsRoutesDeps): Promise<SettingsPayload> {
+/** settings.get：插件设置读取（连接 + 高级配置 + 工具开关；token 不在此） */
+async function getSettings(deps: JenkinsRoutesDeps): Promise<SettingsPayload & { requiresManualReload?: boolean }> {
   if (!deps.settings) throw new Error('settings.get 未接线（需注入 settings 读写）')
   return deps.settings.get()
 }
 
 /**
- * settings.update：插件设置保存（连接 + 可选高级配置）。
+ * settings.update：插件设置保存（连接 + 可选高级配置 + 可选工具开关）。
  * - 连接：名称大小写不敏感唯一性同源校验（与 host Config.pattern 双重校验之一）；
- * - 高级配置：字段缺席 = 不修改；在场则按约定校验/钳制（normalizeAdvanced fail-loud）。
+ * - 高级配置与工具开关：字段缺席 = 不修改；在场则按约定校验/钳制（normalizeAdvanced fail-loud）。
  */
 async function updateSettings(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ ok: boolean; message: string }> {
   if (!deps.settings) throw new Error('settings.update 未接线（需注入 settings 读写）')
@@ -255,7 +255,7 @@ async function updateSettings(body: RouteBody, deps: JenkinsRoutesDeps): Promise
     if (seen.has(key)) throw new Error(`连接名大小写不敏感重复：${c.name}`)
     seen.add(key)
   }
-  const advanced = normalizeAdvanced({ analysis: body.analysis, registry: body.registry })
+  const advanced = normalizeAdvanced({ analysis: body.analysis, registry: body.registry, tools: body.tools })
   await deps.settings.update({ defaultConnection, connections, ...advanced })
   return { ok: true, message: '设置已保存' }
 }

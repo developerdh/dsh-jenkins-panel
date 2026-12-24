@@ -165,6 +165,7 @@ interface SettingsPayload {
   connections: JenkinsConnectionMeta[]
   analysis?: { enabled: boolean; tailLines: number }          // 缺席 = 由 Config 决定
   registry?: { maxPerSession: number; ttlDays: number; pollIntervalMs: number }
+  tools?: Partial<Record<OptionalToolName, boolean>>          // 缺席项 = 由 Config 决定
 }
 ```
 
@@ -173,6 +174,8 @@ interface SettingsPayload {
 ## 3. 工具契约（`jenkins_*`）
 
 共 24 个。下表 `connection?` 均可选（`jenkins_connection_list` 除外，见下）。
+
+按可用性分层：11 个常驻工具恒注入（`job_list`、`job_search`、`job_resolve`、`job_info`、`job_params`、`build_trigger`、`build_status`、`build_info`、`build_log`、`build_history`、`queue_list`），13 个可选工具受 `Config.tools` 布尔开关控制（默认开启 `build_retry`、`build_cancel`、`queue_cancel`、`connection_list`，默认注入 15 个，其余 9 个默认关闭）。开关保存后经插件重载生效，不要求重启 dsh 或 profile；常驻工具与失败分析依赖（`jenkins_build_log`、`jenkins_build_info`）不受开关影响。工具描述中的交叉引用保持原文，关闭被引用工具时调用返回工具未找到。
 
 ### 任务
 
@@ -268,8 +271,8 @@ interface SettingsPayload {
 | `conn.list` | — | `ConnectionSummary[]` |
 | `conn.test` | `connection?` 或内联 `url/name/username/token/timeout` | `{ ok, message }` |
 | `session.cwd` | `sessionId` 必填 | `{ cwd? }` |
-| `settings.get` | — | `SettingsPayload` |
-| `settings.update` | `defaultConnection`, `connections[]`, `analysis?`, `registry?` | `{ ok, message }`；保存后立即生效 |
+| `settings.get` | — | `SettingsPayload & { requiresManualReload?: boolean }`（`true` = 宿主 `configEditor` 缺席，工具开关需手动重载插件） |
+| `settings.update` | `defaultConnection`, `connections[]`, `analysis?`, `registry?`, `tools?` | `{ ok, message }`；连接、高级配置立即生效，工具开关经插件重载生效 |
 
 `GET /jenkins/api/file`：query `jobName`、`buildNumber`、`relativePath`、`connection?`。
 以 `Content-Disposition: attachment` 流式返回产物；`relativePath` 必须命中该构建的产物清单。
@@ -298,7 +301,7 @@ const { ok, value, error } = await res.json()
 | 构建详情 · 日志 | `build.log` + `build.log.stream` | 尾部/分段 + 自动跟随；时间戳本地化展示 |
 | 构建详情 · 产物 | `build.artifacts` + `/jenkins/api/file` | 列表 + 下载 |
 | 构建详情 · 工作空间 | `workspace.info` + `workspace.cleanup` | 清理需确认（dry-run 先预览） |
-| 设置 | `settings.get` / `settings.update` + 凭据服务 | 连接管理与高级配置 |
+| 设置 | `settings.get` / `settings.update` + 凭据服务 | 连接管理、高级配置与 AI 工具开关 |
 
 ---
 

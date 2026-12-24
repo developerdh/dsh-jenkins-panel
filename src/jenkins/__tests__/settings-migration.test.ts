@@ -185,6 +185,16 @@ describe('normalizeAdvanced（高级配置归一）', () => {
       /maxPerSession 必须是数字/,
     )
   })
+
+  it('tools 字段缺席不产出；合法布尔项逐项归一；形状/取值非法 fail-loud', () => {
+    expect(normalizeAdvanced({ tools: undefined })).toEqual({})
+    expect(normalizeAdvanced({ tools: {} })).toEqual({})
+    expect(normalizeAdvanced({ tools: { build_delete: true, view_list: false } })).toEqual({
+      tools: { build_delete: true, view_list: false },
+    })
+    expect(() => normalizeAdvanced({ tools: 'x' })).toThrow(/tools 必须是对象/)
+    expect(() => normalizeAdvanced({ tools: { build_delete: 'yes' } })).toThrow(/tools\.build_delete 必须是布尔值/)
+  })
 })
 
 describe('writeSettingsToConfig（整段写入）', () => {
@@ -208,5 +218,39 @@ describe('writeSettingsToConfig（整段写入）', () => {
   it('定位不到插件条目 → 抛错（调用方降级）', async () => {
     const editor = stubEditor({ entryName: 'other' })
     await expect(writeSettingsToConfig(editor, 'dsh-jenkins-panel', SAVED)).rejects.toThrow(/未在 profile patch/)
+  })
+
+  it('载有工具开关时逐项合并进 Config.tools，保留未编辑字段', async () => {
+    const editor = stubEditor()
+    await writeSettingsToConfig(editor, 'dsh-jenkins-panel', {
+      ...SAVED,
+      tools: { build_delete: true, build_artifacts: false },
+    })
+    expect(editor.edits[0].written.tools).toEqual({ build_delete: true, build_artifacts: false })
+  })
+})
+
+describe('工具开关的收编与跨入口一致（字段缺席回落 Config）', () => {
+  it('文件里 tools 缺席 → 回落 Config.tools，且不写入 Config.tools', async () => {
+    const config: SettingsPayload = { ...CONFIG, tools: { build_delete: false } }
+    const file = await tempFile(JSON.stringify(SAVED))
+    const editor = stubEditor()
+    const res = await adoptOrMigrateSaved({ file, config, editor, ownPackageName: 'dsh-jenkins-panel' })
+    expect(res.settings.tools).toEqual(config.tools)
+    expect(editor.edits[0].written).not.toHaveProperty('tools')
+  })
+
+  it('文件里 tools 合法/非法 → 合法写入 Config；非法视为未持久化回落 Config', async () => {
+    const config: SettingsPayload = { ...CONFIG, tools: { build_delete: false } }
+    const savedTools = { ...SAVED, tools: { build_delete: true } }
+    const file = await tempFile(JSON.stringify(savedTools))
+    const editor = stubEditor()
+    const res = await adoptOrMigrateSaved({ file, config, editor, ownPackageName: 'dsh-jenkins-panel' })
+    expect(res.settings.tools).toEqual({ build_delete: true })
+    expect(editor.edits[0].written.tools).toEqual({ build_delete: true })
+
+    const bad = await tempFile(JSON.stringify({ ...SAVED, tools: { build_delete: 'yes' } }))
+    const fallback = await adoptOrMigrateSaved({ file: bad, config, editor: undefined, ownPackageName: 'dsh-jenkins-panel' })
+    expect(fallback.settings.tools).toEqual(config.tools)
   })
 })

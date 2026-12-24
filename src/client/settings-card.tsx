@@ -1,22 +1,24 @@
 /**
- * 「Jenkins 配置」设置卡片（0.3.0 改为两个折叠块）
+ * 「Jenkins 配置」设置卡片（三个折叠块）
  *
- * 结构（用户定稿）：
+ * 结构：
  * - **连接管理**（默认展开）：连接卡片列表 + 新增/编辑表单；`＋ 新增连接` 在块头右端；
- *   进入新增/编辑后本块内只留表单（其它卡片、新增按钮、高级配置块全部隐藏）。
+ *   进入新增/编辑后本块内只留表单（其它卡片、新增按钮、高级配置与 AI 工具块全部隐藏）。
  * - **高级配置**（默认收起）：README 记载的 5 个键（analysis.enabled / analysis.tailLines /
- *   registry.pollIntervalMs / registry.maxPerSession / registry.ttlDays），草稿 + 显式保存；
- *   未保存时块头挂「未保存」徽标。
+ *   registry.pollIntervalMs / registry.maxPerSession / registry.ttlDays）。
+ * - **AI 工具**（默认收起）：13 个可选工具开关，名称栏只显示中文名，说明气泡承载完整工具名与关闭影响。
+ * 高级配置与 AI 工具共用草稿、未保存标记与同一次保存写入；插件重载后工具开关生效。
  *
  * 数据通路（两个入口 + 面板内入口共用同一组件）：
  * - `configForm` 存在（插件管理页原生通路）→ 读宿主 Config 快照，保存 = 整段根 `set`
  *   （一次 mutate = 一次写入，保留 panel 等未编辑字段）；
  * - 否则（设置页 / 面板内 / 降级通路）→ 走 `settings.get` / `settings.update` 自建路由，
- *   载荷同样含高级配置。
+ *   载荷同样含高级配置与工具开关。
  * 两条通路都落到插件 Config（profile patch），Config 是唯一事实源。
  *
  * 纯函数（validateConnectionName / validateSettingsForm / advancedOfSection / validateAdvanced /
- * isAdvancedDirty / advancedSummary / connectionBlockState / sectionSetOp / settingsPayloadOf /
+ * isAdvancedDirty / advancedSummary / toolsOfSection / toolsSummary / isToolsDirty /
+ * saveReceiptOf / connectionBlockState / sectionSetOp / settingsPayloadOf /
  * summaryTextOf …）导出供单测；组件本身只做编排。
  */
 import { useEffect, useRef, useState } from 'react'
@@ -35,6 +37,7 @@ import {
   type JenkinsSettings,
   type RemoteFace,
   type RemoteResultLike,
+  type ToolSwitches,
 } from './api.js'
 import { InfoTip } from './info-tip.js'
 
@@ -315,9 +318,81 @@ export function advancedSummary(values: AdvancedValues): string {
   return `轮询 ${poll} · 分析${values.enabled ? '开' : '关'} · tail ${values.tailLines}`
 }
 
+/* ── AI 工具开关（13 个可选工具；默认值镜像 host Config.tools Schema） ── */
+
+export interface ToolOption {
+  /** 对应 Config.tools 的字段名（= 工具短名） */
+  key: string
+  /** 名称栏中文名（不展示工具原名） */
+  label: string
+  /** 气泡文案：首行完整 jenkins_* 名，次行关闭影响；破坏性补不可逆后果 */
+  tip: string
+}
+
+/** 默认值镜像 host Config.tools：4 个 true、9 个 false；由单测对拍 Schema 防止漂移 */
+export const DEFAULT_TOOLS: ToolSwitches = {
+  build_retry: true,
+  build_cancel: true,
+  queue_cancel: true,
+  connection_list: true,
+  build_history_all: false,
+  build_delete: false,
+  build_artifacts: false,
+  workspace_info: false,
+  workspace_cleanup: false,
+  folder_list: false,
+  view_list: false,
+  view_jobs: false,
+  connection_test: false,
+}
+
+/** 13 个可选工具的界面元数据（顺序即界面顺序；常驻工具不出现） */
+export const OPTIONAL_TOOL_OPTIONS: readonly ToolOption[] = [
+  { key: 'build_retry', label: '重试构建', tip: 'jenkins_build_retry\n关闭后 AI 无法按上次参数重跑构建' },
+  { key: 'build_cancel', label: '取消构建', tip: 'jenkins_build_cancel\n关闭后 AI 无法停止运行中的构建或取消排队' },
+  { key: 'queue_cancel', label: '取消排队', tip: 'jenkins_queue_cancel\n关闭后 AI 无法按队列编号取消排队项' },
+  { key: 'connection_list', label: '连接列表', tip: 'jenkins_connection_list\n关闭后 AI 无法列出已配置的 Jenkins 连接' },
+  { key: 'build_history_all', label: '全局构建历史', tip: 'jenkins_build_history_all\n关闭后 AI 无法跨任务查询构建历史' },
+  { key: 'build_delete', label: '删除构建记录', tip: 'jenkins_build_delete\n关闭后 AI 无法删除构建记录；开启后删除操作不可恢复' },
+  { key: 'build_artifacts', label: '构建产物', tip: 'jenkins_build_artifacts\n关闭后 AI 无法列出构建产物' },
+  { key: 'workspace_info', label: '工作空间信息', tip: 'jenkins_workspace_info\n关闭后 AI 无法查看工作空间路径与状态' },
+  { key: 'workspace_cleanup', label: '清空工作空间', tip: 'jenkins_workspace_cleanup\n关闭后 AI 无法清空工作空间；开启后清空操作不可恢复' },
+  { key: 'folder_list', label: '文件夹列表', tip: 'jenkins_folder_list\n关闭后 AI 无法浏览 Jenkins 文件夹结构' },
+  { key: 'view_list', label: '视图列表', tip: 'jenkins_view_list\n关闭后 AI 无法列出 Jenkins 视图；同时影响「视图任务列表」' },
+  { key: 'view_jobs', label: '视图任务列表', tip: 'jenkins_view_jobs\n关闭后 AI 无法列出视图内任务；需同时开启「视图列表」（view_list）' },
+  { key: 'connection_test', label: '连接测试', tip: 'jenkins_connection_test\n关闭后 AI 无法测试 Jenkins 连接可用性' },
+]
+
+/** 从 Config section / settings 载荷提取工具开关：逐项容错，缺失回落 Schema 默认值 */
+export function toolsOfSection(section: Record<string, unknown> | undefined): ToolSwitches {
+  const raw = asRecord(section?.tools)
+  const out: ToolSwitches = {}
+  for (const { key } of OPTIONAL_TOOL_OPTIONS) {
+    const value = raw[key]
+    out[key] = typeof value === 'boolean' ? value : DEFAULT_TOOLS[key]
+  }
+  return out
+}
+
+/** 块头摘要（收起时可见）：`13 个可选 · 4 开` */
+export function toolsSummary(tools: ToolSwitches): string {
+  const on = OPTIONAL_TOOL_OPTIONS.filter(({ key }) => tools[key] === true).length
+  return `${OPTIONAL_TOOL_OPTIONS.length} 个可选 · ${on} 开`
+}
+
+/** 工具开关脏检测 */
+export function isToolsDirty(draft: ToolSwitches, saved: ToolSwitches): boolean {
+  return OPTIONAL_TOOL_OPTIONS.some(({ key }) => draft[key] !== saved[key])
+}
+
+/** 保存回执：configEditor 缺席时如实说明需手动重载（该路径写 settings.json 不触发 reconcile） */
+export function saveReceiptOf(requiresManualReload?: boolean): string {
+  return requiresManualReload ? '已保存，需手动重载插件后生效' : '已保存，插件重载后生效'
+}
+
 /**
  * 连接管理块的状态归约（纯函数）：表单打开时块内只留表单，
- * 其它连接卡片 / 新增按钮 / 高级配置块全部隐藏（用户在 A/B 中选 A）。
+ * 其它连接卡片 / 新增按钮 / 高级配置与 AI 工具块全部隐藏（用户在 A/B 中选 A）。
  */
 export interface ConnectionBlockState {
   /** 块头摘要：空闲 = 连接数 + 默认连接；表单态 = 当前操作 */
@@ -325,6 +400,9 @@ export interface ConnectionBlockState {
   showList: boolean
   showAdd: boolean
   showAdvanced: boolean
+  showTools: boolean
+  /** AI 工具块收起态摘要（随草稿开关实时变化） */
+  toolsMeta: string
 }
 
 export function connectionBlockState(input: {
@@ -332,6 +410,7 @@ export function connectionBlockState(input: {
   defaultConnection: string
   formOpen: boolean
   editing: string | null
+  tools: ToolSwitches
 }): ConnectionBlockState {
   if (input.formOpen) {
     return {
@@ -339,6 +418,8 @@ export function connectionBlockState(input: {
       showList: false,
       showAdd: false,
       showAdvanced: false,
+      showTools: false,
+      toolsMeta: toolsSummary(input.tools),
     }
   }
   return {
@@ -346,6 +427,8 @@ export function connectionBlockState(input: {
     showList: true,
     showAdd: true,
     showAdvanced: true,
+    showTools: true,
+    toolsMeta: toolsSummary(input.tools),
   }
 }
 
@@ -353,34 +436,34 @@ export function connectionBlockState(input: {
 
 /**
  * 构建「整段根 set」op（插件管理页原生通路）：以宿主给出的当前 section 值为底，
- * 覆盖连接与高级配置，保留 `panel` 等未编辑字段；空 path = section 根，单 op 原子提交。
+ * 覆盖连接、高级配置与工具开关，保留 `panel` 等未编辑字段；空 path = section 根，单 op 原子提交。
  */
 export function sectionSetOp(
   section: Record<string, unknown> | undefined,
-  next: SectionSettings & { advanced: AdvancedValues },
+  next: SectionSettings & { advanced: AdvancedValues; tools?: ToolSwitches },
 ): { op: 'set'; path: string[]; value: Record<string, unknown> } {
   const base = section ?? {}
-  return {
-    op: 'set',
-    path: [],
-    value: {
-      ...base,
-      defaultConnection: next.defaultConnection,
-      connections: next.connections,
-      analysis: { ...asRecord(base.analysis), enabled: next.advanced.enabled, tailLines: next.advanced.tailLines },
-      registry: {
-        ...asRecord(base.registry),
-        maxPerSession: next.advanced.maxPerSession,
-        ttlDays: next.advanced.ttlDays,
-        pollIntervalMs: next.advanced.pollIntervalMs,
-      },
+  const value: Record<string, unknown> = {
+    ...base,
+    defaultConnection: next.defaultConnection,
+    connections: next.connections,
+    analysis: { ...asRecord(base.analysis), enabled: next.advanced.enabled, tailLines: next.advanced.tailLines },
+    registry: {
+      ...asRecord(base.registry),
+      maxPerSession: next.advanced.maxPerSession,
+      ttlDays: next.advanced.ttlDays,
+      pollIntervalMs: next.advanced.pollIntervalMs,
     },
   }
+  if (next.tools) value.tools = { ...asRecord(base.tools), ...next.tools }
+  return { op: 'set', path: [], value }
 }
 
 /** 构建 `settings.update` 载荷（设置页 / 面板内 / 降级通路） */
-export function settingsPayloadOf(next: SectionSettings & { advanced: AdvancedValues }): JenkinsSettings {
-  return {
+export function settingsPayloadOf(
+  next: SectionSettings & { advanced: AdvancedValues; tools?: ToolSwitches },
+): JenkinsSettings {
+  const payload: JenkinsSettings = {
     defaultConnection: next.defaultConnection,
     connections: next.connections,
     analysis: { enabled: next.advanced.enabled, tailLines: next.advanced.tailLines },
@@ -390,6 +473,8 @@ export function settingsPayloadOf(next: SectionSettings & { advanced: AdvancedVa
       pollIntervalMs: next.advanced.pollIntervalMs,
     },
   }
+  if (next.tools) payload.tools = { ...next.tools }
+  return payload
 }
 
 /** 插件页摘要一行（view: 'summary' 用）；section 未知（form 缺席）时给中性能力描述 */
@@ -415,23 +500,28 @@ export interface SettingsCardProps {
   onChanged?: () => void
 }
 
-/** 折叠块默认展开状态（用户定稿：连接管理展开、高级配置收起） */
-export const DEFAULT_FOLD_STATE: { connections: boolean; advanced: boolean } = {
+/** 折叠块默认展开状态（连接管理展开、高级配置与 AI 工具收起） */
+export const DEFAULT_FOLD_STATE: { connections: boolean; advanced: boolean; tools: boolean } = {
   connections: true,
   advanced: false,
+  tools: false,
 }
 
 export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) {
   const [conns, setConns] = useState<ConnRow[]>([])
   const [defaultConn, setDefaultConn] = useState('')
-  /** 高级配置：已保存值 + 草稿（草稿只在点「保存」时提交） */
+  /** 高级配置与工具开关：已保存值 + 草稿（草稿只在点「保存」时提交） */
   const [advancedSaved, setAdvancedSaved] = useState<AdvancedValues>(DEFAULT_ADVANCED)
   const [advancedDraft, setAdvancedDraft] = useState<AdvancedDraft>(() => toAdvancedDraft(DEFAULT_ADVANCED))
-  const [advancedError, setAdvancedError] = useState<string | null>(null)
-  const [advancedMessage, setAdvancedMessage] = useState<string | null>(null)
-  /** 折叠状态：连接管理默认展开、高级配置默认收起 */
+  const [toolsSaved, setToolsSaved] = useState<ToolSwitches>(DEFAULT_TOOLS)
+  const [toolsDraft, setToolsDraft] = useState<ToolSwitches>(DEFAULT_TOOLS)
+  const [draftError, setDraftError] = useState<string | null>(null)
+  const [draftMessage, setDraftMessage] = useState<string | null>(null)
+  const [requiresManualReload, setRequiresManualReload] = useState(false)
+  /** 折叠状态：连接管理默认展开、高级配置与 AI 工具默认收起 */
   const [connOpen, setConnOpen] = useState(DEFAULT_FOLD_STATE.connections)
   const [advancedOpen, setAdvancedOpen] = useState(DEFAULT_FOLD_STATE.advanced)
+  const [toolsOpen, setToolsOpen] = useState(DEFAULT_FOLD_STATE.tools)
   const [tokenStatus, setTokenStatus] = useState<Record<string, boolean>>({})
   const [editing, setEditing] = useState<string | null>(null)
   const [formOpen, setFormOpen] = useState(false)
@@ -446,10 +536,12 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
   // 宿主文档是否接受写入（memory 模式 false → 保存禁用）
   const writable = configForm ? configForm.state.writable !== false : true
 
-  const applyAdvanced = (values: AdvancedValues) => {
+  const applyDraft = (values: AdvancedValues, tools: ToolSwitches) => {
     setAdvancedSaved(values)
     setAdvancedDraft(toAdvancedDraft(values))
-    setAdvancedError(null)
+    setToolsSaved(tools)
+    setToolsDraft(tools)
+    setDraftError(null)
   }
 
   const load = async () => {
@@ -458,7 +550,9 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
       const list = value.connections ?? []
       setConns(list)
       setDefaultConn(value.defaultConnection ?? '')
-      applyAdvanced(advancedOfSection(value as unknown as Record<string, unknown>))
+      const section = value as unknown as Record<string, unknown>
+      applyDraft(advancedOfSection(section), toolsOfSection(section))
+      setRequiresManualReload(value.requiresManualReload === true)
       // Token 状态：仅当运行时提供 credentials API 时查询（无则视为未设置）
       if (api) {
         const refs = list.map((c) => credentialRefOf(c.name))
@@ -482,15 +576,16 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
   }
 
   useEffect(() => {
-    // 插件页通路：数据源 = 宿主 Config 快照（settings.get 路由不参与）
+    // 插件页通路：数据源 = 宿主 Config 快照（settings.get 路由不参与；原生写入必触发重载）
     if (configForm) {
       const snap = configForm.state
       sectionRef.current = snap.value
+      setRequiresManualReload(false)
       if (snap.status === 'ready' && snap.value) {
         const s = settingsOfSection(snap.value)
         setConns(s.connections)
         setDefaultConn(s.defaultConnection)
-        applyAdvanced(advancedOfSection(snap.value))
+        applyDraft(advancedOfSection(snap.value), toolsOfSection(snap.value))
       }
       return
     }
@@ -499,9 +594,9 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
 
   /**
    * 统一持久化通路：插件页 = 宿主 mutate（整段根 set）；其余 = settings.update 路由。
-   * 两处都带**完整**高级配置，避免整段写入把未编辑的字段覆盖掉。
+   * 两处都带**完整**高级配置与工具开关，避免整段写入把未编辑的字段覆盖掉。
    */
-  const persistSettings = async (next: SectionSettings & { advanced: AdvancedValues }): Promise<void> => {
+  const persistSettings = async (next: SectionSettings & { advanced: AdvancedValues; tools: ToolSwitches }): Promise<void> => {
     if (!writable) throw new Error('当前环境不可写配置（宿主未开放该命名空间）')
     if (configForm) {
       const ok = await configForm.mutate([sectionSetOp(sectionRef.current, next)])
@@ -512,34 +607,40 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
     onChanged?.()
   }
 
-  const advancedDirty = isAdvancedDirty(advancedDraft, advancedSaved)
+  const draftDirty = isAdvancedDirty(advancedDraft, advancedSaved) || isToolsDirty(toolsDraft, toolsSaved)
 
-  /** 保存高级配置：一次校验 → 一次写入（原生通路一次 mutate = 一次插件重载） */
-  const saveAdvanced = async () => {
+  /** 高级配置 + AI 工具共用一次校验、一次写入（原生通路一次 mutate = 一次插件重载） */
+  const saveDraft = async () => {
     const result = validateAdvanced(advancedDraft)
     if (result.error || !result.value) {
-      setAdvancedError(result.error ?? '高级配置校验失败')
+      setDraftError(result.error ?? '高级配置校验失败')
       return
     }
     setBusy(true)
-    setAdvancedError(null)
-    setAdvancedMessage(null)
+    setDraftError(null)
+    setDraftMessage(null)
     try {
-      await persistSettings({ defaultConnection: defaultConn, connections: conns, advanced: result.value })
-      applyAdvanced(result.value)
-      setAdvancedMessage('已保存')
+      await persistSettings({
+        defaultConnection: defaultConn,
+        connections: conns,
+        advanced: result.value,
+        tools: toolsDraft,
+      })
+      applyDraft(result.value, toolsDraft)
+      setDraftMessage(saveReceiptOf(requiresManualReload))
     } catch (err) {
-      setAdvancedError(err instanceof Error ? err.message : String(err))
+      setDraftError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
   }
 
-  /** 放弃修改：草稿回到已保存值 */
-  const resetAdvanced = () => {
+  /** 放弃修改：两组草稿同时回到已保存值 */
+  const resetDraft = () => {
     setAdvancedDraft(toAdvancedDraft(advancedSaved))
-    setAdvancedError(null)
-    setAdvancedMessage(null)
+    setToolsDraft(toolsSaved)
+    setDraftError(null)
+    setDraftMessage(null)
   }
 
   const openForm = (name: string | null) => {
@@ -591,7 +692,7 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
         ? conns.map((c) => (c.name === editing ? { ...value, name: value.name } : c))
         : [value, ...conns]
       const nextDefault = editing === defaultConn ? value.name : defaultConn
-      await persistSettings({ defaultConnection: nextDefault, connections: nextConns, advanced: advancedSaved })
+      await persistSettings({ defaultConnection: nextDefault, connections: nextConns, advanced: advancedSaved, tools: toolsSaved })
       // Token 写入（V4 方案 A）：新增必填；编辑留空=保持不变；清除=unset
       const ref = credentialRefOf(value.name)
       if (editing) {
@@ -615,7 +716,7 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
     setBusy(true)
     setOpMessage(null)
     try {
-      await persistSettings({ defaultConnection: name, connections: conns, advanced: advancedSaved })
+      await persistSettings({ defaultConnection: name, connections: conns, advanced: advancedSaved, tools: toolsSaved })
       setDefaultConn(name)
       setOpMessage(`已将 ${name} 设为默认连接`)
     } catch (err) {
@@ -638,6 +739,7 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
         defaultConnection: defaultConn === name ? '' : defaultConn,
         connections: nextConns,
         advanced: advancedSaved,
+        tools: toolsSaved,
       })
       if (editing === name) setEditing(null)
       // 凭据清理（方案 A）：describe 判定可写性 → unset → 复核；失败不回滚已完成的删除
@@ -767,8 +869,30 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
     </div>
   )
 
-  /** 高级配置区块（草稿 + 保存/放弃；数值项两列栅格） */
-  const renderAdvanced = () => (
+  /** 共享动作行：高级配置与 AI 工具共用一次写入，只渲染一组保存/放弃 */
+  const renderDraftActions = () => (
+    <>
+      {draftError && <div className="jenkins_formErr" role="alert">{draftError}</div>}
+      <div className="jenkins_formOps jenkins_foldOps">
+        {draftMessage && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>{draftMessage}</span>}
+        {!writable && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>当前环境不可写配置</span>}
+        <button
+          type="button"
+          className="jenkins_pillBtn jenkins_pillBtnPrimary"
+          onClick={saveDraft}
+          disabled={busy || !writable || !draftDirty}
+        >
+          {busy ? '保存中…' : '保存'}
+        </button>
+        <button type="button" className="jenkins_pillBtn" onClick={resetDraft} disabled={busy || !draftDirty}>
+          放弃修改
+        </button>
+      </div>
+    </>
+  )
+
+  /** 高级配置区块（数值项两列栅格；动作行按展开位置统一渲染一次） */
+  const renderAdvanced = (showActions: boolean) => (
     <div className="jenkins_advPanel" data-dsh-jenkins-panel-advanced="">
       <div className="jenkins_fields">
         <div className="jenkins_field jenkins_fieldSwitch">
@@ -813,26 +937,48 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
           )
         })}
       </div>
-      {advancedError && <div className="jenkins_formErr" role="alert">{advancedError}</div>}
-      <div className="jenkins_formOps jenkins_foldOps">
-        {advancedMessage && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>{advancedMessage}</span>}
-        {!writable && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>当前环境不可写配置</span>}
-        <button
-          type="button"
-          className="jenkins_pillBtn jenkins_pillBtnPrimary"
-          onClick={saveAdvanced}
-          disabled={busy || !writable || !advancedDirty}
-        >
-          {busy ? '保存中…' : '保存'}
-        </button>
-        <button type="button" className="jenkins_pillBtn" onClick={resetAdvanced} disabled={busy || !advancedDirty}>
-          放弃修改
-        </button>
-      </div>
+      {showActions && renderDraftActions()}
     </div>
   )
 
-  const block = connectionBlockState({ connections: conns, defaultConnection: defaultConn, formOpen, editing })
+  /** AI 工具区块（13 个开关项：中文名 + 开关 + 说明气泡；名称栏不展示工具原名） */
+  const renderTools = (showActions: boolean) => (
+    <div className="jenkins_advPanel" data-dsh-jenkins-panel-tools="">
+      <div className="jenkins_fields jenkins_toolGrid">
+        {OPTIONAL_TOOL_OPTIONS.map(({ key, label, tip }) => (
+          <div className="jenkins_field jenkins_fieldSwitch" key={key}>
+            <label>
+              <span className="jenkins_fieldLabelText">{label}</span>
+              <InfoTip text={tip} label="工具说明" />
+            </label>
+            <div>
+              <button
+                type="button"
+                className={toolsDraft[key] ? 'jenkins_switch jenkins_switchOn' : 'jenkins_switch'}
+                role="switch"
+                aria-checked={toolsDraft[key]}
+                aria-label={label}
+                onClick={() => setToolsDraft({ ...toolsDraft, [key]: !toolsDraft[key] })}
+                disabled={busy || !writable}
+              >
+                <span className="jenkins_switchKnob" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+      {showActions && renderDraftActions()}
+    </div>
+  )
+
+  const block = connectionBlockState({
+    connections: conns,
+    defaultConnection: defaultConn,
+    formOpen,
+    editing,
+    tools: toolsDraft,
+  })
+  const actionsInTools = toolsOpen
 
   if (loadError && conns.length === 0) {
     return (
@@ -920,10 +1066,30 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
               <span className="jenkins_twist" aria-hidden="true">{advancedOpen ? '▾' : '▸'}</span>
               <span className="jenkins_foldName">高级配置</span>
               <span className="jenkins_foldMeta">{advancedSummary(advancedSaved)}</span>
-              {advancedDirty && <span className="jenkins_badge jenkins_badgePending">未保存</span>}
+              {draftDirty && <span className="jenkins_badge jenkins_badgePending">未保存</span>}
             </button>
           </div>
-          {advancedOpen && <div className="jenkins_foldBody">{renderAdvanced()}</div>}
+          {advancedOpen && <div className="jenkins_foldBody">{renderAdvanced(!actionsInTools)}</div>}
+        </section>
+      )}
+
+      {/* ── 块 3：AI 工具（默认收起；连接表单打开时整块隐藏；摘要随草稿实时变化） ── */}
+      {block.showTools && (
+        <section className="jenkins_fold" data-open={toolsOpen || undefined} data-dsh-jenkins-panel-tools-block="">
+          <div className="jenkins_foldHead">
+            <button
+              type="button"
+              className="jenkins_foldToggle"
+              aria-expanded={toolsOpen}
+              onClick={() => setToolsOpen((open) => !open)}
+            >
+              <span className="jenkins_twist" aria-hidden="true">{toolsOpen ? '▾' : '▸'}</span>
+              <span className="jenkins_foldName">AI 工具</span>
+              <span className="jenkins_foldMeta">{block.toolsMeta}</span>
+              {draftDirty && <span className="jenkins_badge jenkins_badgePending">未保存</span>}
+            </button>
+          </div>
+          {toolsOpen && <div className="jenkins_foldBody">{renderTools(actionsInTools)}</div>}
         </section>
       )}
     </div>
