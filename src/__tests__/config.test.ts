@@ -181,4 +181,38 @@ describe('apply()（双重校验 + 完整接线）', () => {
     expect(ctx.tools.register).not.toHaveBeenCalled()
     expect(ctx.webServer.register).not.toHaveBeenCalled()
   })
+
+  it('plugin.restart 等待在途 Config 写入完成后再重启，避免读到旧工具开关', async () => {
+    let finishWrite!: () => void
+    const writeGate = new Promise<void>((resolve) => { finishWrite = resolve })
+    const edit = vi.fn(async () => { await writeGate })
+    const restart = vi.fn(async () => {})
+    const ctx = mockCtx()
+    Object.assign(ctx, {
+      configEditor: { entries: () => [{ options: { name: 'dsh-jenkins-panel' } }], edit },
+      fiber: { restart },
+    })
+    await apply(ctx, VALID_CONFIG)
+    const route = (ctx.webServer.register as ReturnType<typeof vi.fn>).mock.calls[0][0] as {
+      handler: (req: unknown, res: unknown) => Promise<void>
+    }
+    const call = async (method: string, body: Record<string, unknown>) => {
+      let payload: Record<string, unknown> = {}
+      const res = { setHeader() {}, end(text: string) { payload = JSON.parse(text) as Record<string, unknown> } }
+      const req = Object.assign(Readable.from([JSON.stringify(body)]), { method: 'POST', url: `/jenkins/api/${method}` })
+      await route.handler(req, res)
+      return payload
+    }
+    expect((await call('settings.update', {
+      defaultConnection: 'prod',
+      connections: [{ name: 'prod', url: 'u', timeout: 30_000 }],
+      tools: { build_delete: true },
+    })).ok).toBe(true)
+    expect(edit).toHaveBeenCalledTimes(1)
+    expect((await call('plugin.restart', {})).ok).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(restart).not.toHaveBeenCalled()
+    finishWrite()
+    await vi.waitFor(() => expect(restart).toHaveBeenCalledTimes(1), { timeout: 1000 })
+  })
 })

@@ -794,8 +794,7 @@ body[data-ds-dark-theme] {
 
 /* 构建参数内嵌底栏（方案二）：收起时紧贴头卡片底边展示前 2 个关键参数标签与 +N 计数，
    点击预览条或标题行空白处展开；展开后原位显示完整参数表与清晰的「收起」按钮。 */
-.jenkins_detailHead[data-params-toggle],
-.jenkins_detailHead:has(.jenkins_detailTop) {
+.jenkins_detailHead[data-params-toggle] {
   padding: 8px 14px;
 }
 

@@ -183,6 +183,8 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
     logger: (m) => console.log(`[dsh-jenkins-panel] ${m}`),
   })
   let currentSettings: SettingsPayload = adopted
+  /** 在途 Config 写入：settings.update 为不中断 HTTP 响应不 await，手动重启前必须等其落盘 */
+  let pendingConfigWrite: Promise<void> | undefined
   // ① 连接名双重校验：字符集（Config.pattern）+ 大小写不敏感唯一（均 fail-loud）
   assertConnectionNamesUnique(currentSettings.connections)
   // ② 连接注册表构造：只含端点元数据（无 token），提供 resolve/has/reload
@@ -326,24 +328,31 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
           // 校验/持久化，普通字段会触发本插件重载重放 apply，新实例从 Config 读到 next）。
           // 不 await：路由响应先回、重载随后发生（重载会卸载本路由，await 可能中断 HTTP 响应）；
           // 写入失败兜底回写 JSON 文件（下次启动 adoptOrMigrateSaved 重试收编）。
-          void writeSettingsToConfig(editor, name, next)
+          const write = writeSettingsToConfig(editor, name, next)
             .then(() => archiveSettings(file, (m) => console.log(`[dsh-jenkins-panel] ${m}`)))
             .catch(async (err) => {
               console.log(`[dsh-jenkins-panel] 配置写入 profile patch 失败（${messageOf(err)}），已内存生效；回退 JSON 文件持久化`)
               await saveSettings(file, next, (m) => console.log(`[dsh-jenkins-panel] ${m}`)).catch(() => {})
             })
+            .finally(() => {
+              if (pendingConfigWrite === write) pendingConfigWrite = undefined
+            })
+          pendingConfigWrite = write
         } else {
           await saveSettings(file, next)
         }
       },
     },
     restartPlugin: () => {
-      // 延迟到当前 HTTP 响应刷出后再触发 fiber.restart()，避免卸载本路由时中断响应
-      setTimeout(() => {
-        void ctx.fiber.restart().catch((err) => {
+      // 先等在途 Config 写入落盘，再延迟到当前 HTTP 响应刷出后触发 fiber.restart()，
+      // 避免重启读到旧 Config（工具开关回落）或卸载本路由时中断响应
+      void (pendingConfigWrite ?? Promise.resolve())
+        .catch(() => {})
+        .then(() => new Promise((resolve) => setTimeout(resolve, 50)))
+        .then(() => ctx.fiber.restart())
+        .catch((err) => {
           console.error(`[dsh-jenkins-panel] 手动重启插件失败：${messageOf(err)}`)
         })
-      }, 50)
     },
   })
 }
