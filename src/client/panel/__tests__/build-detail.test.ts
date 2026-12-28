@@ -1,14 +1,18 @@
 /**
- * 构建详情纯函数单测
+ * 构建详情单测
  *
  * 覆盖：状态→操作按钮显隐（opButtonsFor）、日志请求参数契约（logQueryFor，红线：
  * tail/limit 必带）、失败行判定（isErrorLine）、耗时/时间格式化、产物下载 URL、
- * entry.status 兜底（deriveState）。
+ * entry.status 兜底（deriveState）；构建参数区的默认收起态用静态渲染首屏断言
+ * （effects 不执行，参数只来自 entry.params）。
  */
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 
 import { artifactDownloadUrl } from '../../api.js'
 import {
+  BuildDetailView,
   buildJobLink,
   buildStatusDotClass,
   buildStatusDotTitle,
@@ -20,7 +24,9 @@ import {
   GONE_NOTICE_ACTION_LEAD,
   goneNotice,
   goneNoticeReason,
+  isSelfHandledClick,
   opButtonsFor,
+  selectPreviewParams,
   type BuildDetailEntry,
 } from '../build-detail-view.js'
 import {
@@ -483,5 +489,113 @@ describe('goneNotice / goneNoticeReason（记录失效：一句话覆盖改名�
     expect(lines).toHaveLength(2)
     expect(lines[0]).toBe(goneNoticeReason(info))
     expect(lines[1]).toBe(`${GONE_NOTICE_ACTION_LEAD}请到总览删除它。`)
+  })
+})
+
+describe('selectPreviewParams（收起态预览条参数挑选）', () => {
+  it('优先挑选前 2 个非空参数并计算剩余条数', () => {
+    const res = selectPreviewParams([
+      { name: 'idea_git_branch', value: 'feature/kingbase-support' },
+      { name: 'idea_git_credential', value: '—' },
+      { name: 'target', value: 'test' },
+      { name: 'publishModel', value: 'docker' },
+      { name: 'overrideConfig', value: '—' },
+    ])
+    expect(res.items).toEqual([
+      { name: 'idea_git_branch', value: 'feature/kingbase-support' },
+      { name: 'target', value: 'test' },
+    ])
+    expect(res.remaining).toBe(3)
+  })
+
+  it('非空参数不足 max 时按原顺序用占位项补齐', () => {
+    const res = selectPreviewParams([
+      { name: 'a', value: '—' },
+      { name: 'b', value: 'test' },
+      { name: 'c', value: '—' },
+    ])
+    expect(res.items).toEqual([
+      { name: 'b', value: 'test' },
+      { name: 'a', value: '—' },
+    ])
+    expect(res.remaining).toBe(1)
+  })
+
+  it('参数不超过 2 项时 remaining 为 0', () => {
+    const res = selectPreviewParams([{ name: 'target', value: 'test' }])
+    expect(res.items).toEqual([{ name: 'target', value: 'test' }])
+    expect(res.remaining).toBe(0)
+  })
+})
+
+describe('构建参数区（卡片底部内嵌紧凑预览条，默认收起）', () => {
+  const entry: BuildDetailEntry = {
+    connection: 'MAIN',
+    jobName: 'eap4-project/eap403omztzy/plan',
+    buildNumber: 12,
+    displayName: 'plan',
+    status: 'ok',
+    params: {
+      idea_git_branch: 'feature/kingbase-support',
+      idea_git_credential: '',
+      target: 'test',
+      publishModel: 'docker',
+    },
+  }
+  /** 静态渲染首屏（effects 不执行：`build.status` 未装载，参数只来自 entry.params） */
+  const renderFirstPaint = (e: BuildDetailEntry) =>
+    renderToStaticMarkup(createElement(BuildDetailView, { entry: e, sessionId: 's1', visible: true, onBack: () => {} }))
+
+  it('默认收起：首屏不渲染完整参数表，只渲染底部紧凑预览条（前 2 个非空参数 + 剩余计数）', () => {
+    const html = renderFirstPaint(entry)
+    expect(html).not.toContain('class="jenkins_params"')
+    expect(html).not.toContain('jenkins_paramsTitle')
+    expect(html).toContain('jenkins_paramsBar')
+    expect(html).toContain('idea_git_branch:')
+    expect(html).toContain('feature/kingbase-support')
+    expect(html).toContain('target:')
+    expect(html).toContain('>test<')
+    expect(html).toContain('+2')
+    expect(html).not.toContain('publishModel')
+  })
+
+  it('有参数：底部预览条带完整无障碍属性与 SVG 箭头（不用设置页 ▸ / ▾ 字形）', () => {
+    const html = renderFirstPaint(entry)
+    expect(html).toContain('data-params-toggle')
+    expect(html).toContain('jenkins_paramsBar')
+    expect(html).toContain('aria-expanded="false"')
+    expect(html).toContain('aria-label="展开构建参数"')
+    expect(html).toContain('展开')
+    expect(html).toContain('<svg')
+    expect(html).not.toContain('jenkins_paramsToggle')
+    expect(html).not.toContain('▸')
+    expect(html).not.toContain('▾')
+  })
+
+  it('没有参数：标题行不是开关，也不渲染底部预览条', () => {
+    const html = renderFirstPaint({ ...entry, params: undefined })
+    expect(html).not.toContain('data-params-toggle')
+    expect(html).not.toContain('jenkins_paramsBar')
+    expect(html).not.toContain('jenkins_params')
+  })
+})
+
+describe('isSelfHandledClick（标题行点击过滤：控件内的点击不切换折叠）', () => {
+  /** 模拟事件目标：insideControl = 落在任务链接 / 操作按钮 / 展开指示内 */
+  const target = (insideControl: boolean) => ({
+    closest: (selectors: string) => (insideControl && selectors === 'a, button' ? {} : null),
+  })
+
+  it('控件内的点击 → true', () => {
+    expect(isSelfHandledClick(target(true))).toBe(true)
+  })
+
+  it('标题文本与行内空白处的点击 → false', () => {
+    expect(isSelfHandledClick(target(false))).toBe(false)
+  })
+
+  it('目标无法查询（null / 无 closest）→ false', () => {
+    expect(isSelfHandledClick(null)).toBe(false)
+    expect(isSelfHandledClick({})).toBe(false)
   })
 })

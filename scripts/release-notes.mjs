@@ -95,7 +95,7 @@ parts.push(
   [
     '## 安装',
     '',
-    '前置：dsh 0.2.0-rc.2 或 0.3.0-rc.1（web profile）。',
+    '前置：dsh 0.2.0-rc.2、0.3.0-rc.1 或 0.4.0-rc.1 及更高的 0.4.x 版本（web profile）。',
     '',
     '```sh',
     `dsh plugin --profile <name> add dsh-jenkins-panel@${version}`,

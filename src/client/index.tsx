@@ -41,6 +41,14 @@ export const name = 'dsh-jenkins-panel'
  * 后者是**信息性模块到达依赖**（包名），本数组是**Cordis 服务名**——两者不是一回事。
  * sidebarRight / sidebarRightTabs / uiConversation 由官方插件 provide，不 require 也可达，
  * 故不在模块清单里生效；本数组只声明服务守卫。
+ *
+ * `remote.credentials` 必须保持**点号**写法，不要改成 0.4 的 `remote:credentials`：
+ * - 0.2 / 0.3（cordis 4.0 / 4.2）：远程服务的键名就是点号形式，`ctx.remote.credentials`
+ *   由 associate 以 `.` 组合出同一个键；
+ * - 0.4（cordis 4.3 + dsh-api-gateway）：键名改为冒号形式，同时 cordis 在 inject 解析、
+ *   属性读写等所有服务键入口把旧的点号名归一化为冒号名（P19 过渡兼容）。
+ * 所以点号写法在三个版本都能命中；反过来写成冒号会让 0.2 / 0.3 的 client fiber
+ * 永远等不到该服务而不激活。
  */
 export const inject = ['slots', 'sessions', 'uiConversation', 'sidebarRight', 'sidebarRightTabs', 'remote', 'remote.credentials']
 

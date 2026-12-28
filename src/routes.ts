@@ -49,6 +49,8 @@ export interface JenkinsRoutesDeps {
     get: () => Promise<SettingsPayload & { requiresManualReload?: boolean }>
     update: (settings: SettingsPayload) => Promise<void>
   }
+  /** 手动重启本插件 fiber（释放旧工具/路由并重新 apply；缺省返回未接线错误） */
+  restartPlugin?: () => Promise<void> | void
 }
 
 /** POST body：{ sessionId?, connection?, ...params } */
@@ -195,6 +197,8 @@ function dispatch(method: string, body: RouteBody, deps: JenkinsRoutesDeps): Pro
       return getSettings(deps)
     case 'settings.update':
       return updateSettings(body, deps)
+    case 'plugin.restart':
+      return restartPlugin(deps)
     default:
       return Promise.reject(new Error(`未知路由方法：${method}`))
   }
@@ -258,6 +262,13 @@ async function updateSettings(body: RouteBody, deps: JenkinsRoutesDeps): Promise
   const advanced = normalizeAdvanced({ analysis: body.analysis, registry: body.registry, tools: body.tools })
   await deps.settings.update({ defaultConnection, connections, ...advanced })
   return { ok: true, message: '设置已保存' }
+}
+
+/** plugin.restart：手动重启本插件 fiber（重载工具注册表与配置） */
+async function restartPlugin(deps: JenkinsRoutesDeps): Promise<{ ok: boolean; message: string }> {
+  if (!deps.restartPlugin) throw new Error('plugin.restart 未接线（当前环境不支持手动重启插件）')
+  await deps.restartPlugin()
+  return { ok: true, message: '插件正在重启' }
 }
 
 async function sessionCwd(body: RouteBody, deps: JenkinsRoutesDeps): Promise<{ cwd?: string }> {

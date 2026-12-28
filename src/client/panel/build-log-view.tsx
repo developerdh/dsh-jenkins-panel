@@ -20,7 +20,7 @@
  *
  * 纯函数（阶段、分页窗口、滚动按钮、追加计数、请求契约）均导出可单测。
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 
 import { fetchBuildLog, fetchProgressiveLog, isNotFoundError, type LogOutput } from '../api.js'
 import { localizeLogTimestamp } from './log-time.js'
@@ -441,8 +441,8 @@ export function BuildLogView({
 
   // 时间戳本地化：只改行首前缀，展示与复制同源
   const displayLines = lines.map(localizeLogTimestamp)
-  const hasTimestamps = lines.some((line, i) => displayLines[i] !== line)
   const lineBase = activeView.kind === 'page' ? pageStart : Math.max(0, totalLines - lines.length)
+  const lnChars = Math.max(2, String(lineBase + displayLines.length).length)
   const consoleHref = buildUrl ? `${buildUrl.replace(/\/+$/, '')}/console` : undefined
   const following = phase === 'running' && activeView.kind === 'tail' && isFollowing(followOn, streamMoreData)
 
@@ -540,29 +540,30 @@ export function BuildLogView({
 
   const atLastPage = isLastPage(pageStart, lines.length, totalLines)
 
+  const copyIcon = copied ? (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M3.5 8.5l3 3 6-6.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ) : (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5" stroke="currentColor" strokeWidth="1.5" />
+      <path
+        d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  )
+
   return (
     <div className="jenkins_logView">
       {error && <div className="jenkins_tnodeError">{error}</div>}
-      <div className="jenkins_note">
-        {activeView.kind === 'page'
-          ? `${pageRangeText(pageStart, lines.length, totalLines)}。`
-          : following
-            ? '构建进行中：日志自动跟随，可切「分段」回看。'
-            : `已显示尾部 ${lines.length} 行（共 ${totalLines} 行）；可「分段」查看更多。`}
-        {consoleHref && !following && (
-          <>
-            点击
-            <a className="jenkins_noteLink" href={consoleHref} target="_blank" rel="noopener noreferrer" title="在 Jenkins 新窗口打开完整日志（console）">
-              查看完整日志
-            </a>
-          </>
-        )}
-        {hasTimestamps && '（时间戳按本地时区显示）'}
-      </div>
       <div className="jenkins_logBox">
         <pre
           className="jenkins_log"
           ref={logRef}
+          style={{ '--jenkins-ln-w': `${lnChars}ch` } as CSSProperties}
           onScroll={(event) => handleLogScroll(event.currentTarget)}
           onWheel={() => {
             suppressStickRef.current = false
@@ -574,7 +575,7 @@ export function BuildLogView({
           {displayLines.map((line, i) => (
             <div key={i} className={isErrorLine(line) ? 'jenkins_logLine jenkins_logErr' : 'jenkins_logLine'}>
               <span className="jenkins_logLn">{lineBase + i + 1}</span>
-              {line || ' '}
+              <span className="jenkins_logText">{line || ' '}</span>
             </div>
           ))}
         </pre>
@@ -605,53 +606,166 @@ export function BuildLogView({
           </div>
         )}
       </div>
-      <div className="jenkins_toolbar">
-        <button type="button" className="jenkins_pillBtn" onClick={handleRefresh}>
-          刷新
-        </button>
-        {view.kind === 'page' ? (
-          <>
-            <button type="button" className="jenkins_pillBtn" onClick={goPrev} disabled={!canPrevPage(pageStart)}>
-              上一页
-            </button>
-            <button
-              type="button"
-              className="jenkins_pillBtn"
-              onClick={goNext}
-              disabled={!canNextPage(pageStart, lines.length, totalLines)}
-            >
-              下一页
-            </button>
-            {phase === 'ended' ? (
-              <button type="button" className="jenkins_pillBtn" onClick={goLast} disabled={atLastPage && !scrollBtns.down}>
-                回到最后
+      <div className="jenkins_logFooter">
+        <div className="jenkins_note">
+          {activeView.kind === 'page'
+            ? `${pageRangeText(pageStart, lines.length, totalLines)}。`
+            : following
+              ? '构建进行中：日志自动跟随，可切「分段」回看。'
+              : `已显示尾部 ${lines.length} 行（共 ${totalLines} 行）；可「分段」查看更多。`}
+          {consoleHref && !following && (
+            <>
+              点击
+              <a
+                className="jenkins_noteLink"
+                href={consoleHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="在 Jenkins 新窗口打开完整日志（console）"
+              >
+                查看完整日志
+              </a>
+            </>
+          )}
+        </div>
+        <div className="jenkins_toolbar">
+          <button
+            type="button"
+            className="jenkins_logIconBtn"
+            onClick={handleRefresh}
+            aria-label="刷新日志"
+            title="刷新日志"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path
+                d="M13.5 8a5.5 5.5 0 1 1-1.35-3.62M13.5 2.75v2.75h-2.75"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          </button>
+          {view.kind === 'page' ? (
+            <>
+              <button
+                type="button"
+                className="jenkins_logIconBtn"
+                onClick={goPrev}
+                disabled={!canPrevPage(pageStart)}
+                aria-label="上一页"
+                title="上一页"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M10 3.5L5.5 8 10 12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
               </button>
-            ) : (
-              <button type="button" className="jenkins_pillBtn" onClick={resumeRealtime}>
-                实时查看
+              <button
+                type="button"
+                className="jenkins_logIconBtn"
+                onClick={goNext}
+                disabled={!canNextPage(pageStart, lines.length, totalLines)}
+                aria-label="下一页"
+                title="下一页"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M6 3.5L10.5 8 6 12.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
               </button>
-            )}
-            <button type="button" className="jenkins_pillBtn" onClick={handleCopy} disabled={!output}>
-              {copied ? '已复制' : '复制'}
-            </button>
-          </>
-        ) : (
-          <>
-            <button type="button" className="jenkins_pillBtn" onClick={enterPaging} disabled={totalLines <= LOG_PAGE_SIZE}>
-              分段
-            </button>
-            <button type="button" className="jenkins_pillBtn" onClick={handleCopy} disabled={!output}>
-              {copied ? '已复制' : '复制'}
-            </button>
-            <button
-              type="button"
-              className={`jenkins_pillBtn${followOn ? ' jenkins_pillBtnOn' : ''}`}
-              onClick={toggleFollow}
-            >
-              自动跟随：{followOn ? '开' : '关'}
-            </button>
-          </>
-        )}
+              {phase === 'ended' ? (
+                <button
+                  type="button"
+                  className="jenkins_logIconBtn"
+                  onClick={goLast}
+                  disabled={atLastPage && !scrollBtns.down}
+                  aria-label="回到最后"
+                  title="回到最后"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path
+                      d="M4.5 3.5L9 8l-4.5 4.5M11.5 3.5v9"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="jenkins_logIconBtn"
+                  onClick={resumeRealtime}
+                  aria-label="实时查看"
+                  title="实时查看"
+                >
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <circle cx="8" cy="8" r="1.5" fill="currentColor" />
+                    <path
+                      d="M5.3 5.3a3.8 3.8 0 0 0 0 5.4M10.7 5.3a3.8 3.8 0 0 1 0 5.4M3.2 3.2a6.8 6.8 0 0 0 0 9.6M12.8 3.2a6.8 6.8 0 0 1 0 9.6"
+                      stroke="currentColor"
+                      strokeWidth="1.4"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </button>
+              )}
+              <button
+                type="button"
+                className={`jenkins_logIconBtn${copied ? ' jenkins_logIconBtnOk' : ''}`}
+                onClick={handleCopy}
+                disabled={!output}
+                aria-label={copied ? '已复制' : '复制日志'}
+                title={copied ? '已复制' : '复制日志'}
+              >
+                {copyIcon}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="jenkins_logIconBtn"
+                onClick={enterPaging}
+                disabled={totalLines <= LOG_PAGE_SIZE}
+                aria-label="分段查看"
+                title="分段查看"
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M3 4.5h10M3 8h10M3 11.5h6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={`jenkins_logIconBtn${copied ? ' jenkins_logIconBtnOk' : ''}`}
+                onClick={handleCopy}
+                disabled={!output}
+                aria-label={copied ? '已复制' : '复制日志'}
+                title={copied ? '已复制' : '复制日志'}
+              >
+                {copyIcon}
+              </button>
+              <button
+                type="button"
+                className={`jenkins_logIconBtn${followOn ? ' jenkins_logIconBtnOn' : ''}`}
+                onClick={toggleFollow}
+                aria-pressed={followOn}
+                aria-label={followOn ? '关闭自动跟随' : '开启自动跟随'}
+                title={followOn ? '自动跟随：开（点击关闭）' : '自动跟随：关（点击开启）'}
+              >
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path
+                    d="M8 2.5v8M4.75 7.5L8 10.75l3.25-3.25M3.5 13.25h9"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </button>
+            </>
+          )}
+        </div>
       </div>
     </div>
   )

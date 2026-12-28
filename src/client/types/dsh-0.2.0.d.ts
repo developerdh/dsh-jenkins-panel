@@ -25,6 +25,13 @@
  *   retained generation 返回 undefined」。本插件不绑定 Session 对象（声明面仅保留
  *   最小形状），不踩 retain 责任；未来若面板需要绑 Session，必须走 `retain/using`。
  *
+ * 0.3.0-rc.1 / 0.4.0-rc.1 核对结论：本文件镜像的全部面——`ctx.slots`、右侧栏页签定义、
+ * `SidebarRightTabInfo.tab.visible`、`sidebar.right.pane.tab` 的 `useTabInfo` hook、
+ * 开始页入口条目、`sidebar.panellist`、`settings.section`、`plugins.bundle.config` /
+ * `plugins.row.config` 的 `PluginConfigViewProps` 与配置表单面、快捷键命令面——在这两个
+ * 版本逐项未变；差异均为追加式（新增槽位、可选字段与方法），故继续沿用本镜像，不按
+ * 宿主版本另起声明文件。新增宿主面时先对照官方 `.d.ts` 确认上述结论仍成立。
+ *
  * 来源与许可：类型面镜像自 MIT 许可的 `@deepseek-ai/dsh-*` 0.2.0 包（Copyright DeepSeek），
  * 仅保留本插件使用的最小面；随本仓库（MIT）分发。
  */

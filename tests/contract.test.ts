@@ -651,27 +651,68 @@ describe('DSH 版本兼容声明', () => {
     '@deepseek-ai/dsh-tools',
     '@deepseek-ai/dsh-util-values',
   ] as const
-  const DUAL_RANGE = '^0.2.0-rc.2 || ^0.3.0-rc.1'
+  /**
+   * 受支持范围 = 三条显式 caret 的并集（每条 DSH 线一段，不声明 `engines.dsh`，避免双份真源）。
+   * 不用宽区间 `>=0.2.0-rc.2 <0.5.0`：prerelease 参与匹配时它会把 0.3.0-alpha.1、0.4.0-alpha.x
+   * 这类未经适配的预发布版一并纳入。`^0.4.0-rc.1` 覆盖 0.4 线自 rc.1 起的全部版本。
+   */
+  const SUPPORTED_RANGE = '^0.2.0-rc.2 || ^0.3.0-rc.1 || ^0.4.0-rc.1'
+  /** 各线已适配版本，以及 0.4 线自 rc.1 之后的代表版本（同线后续版本无需再改范围） */
+  const SUPPORTED_VERSIONS = [
+    '0.2.0-rc.2',
+    '0.2.1-rc.1',
+    '0.2.2-rc.5',
+    '0.3.0-rc.1',
+    '0.3.0-rc.5',
+    '0.4.0-rc.1',
+    '0.4.0-rc.2',
+    '0.4.0',
+    '0.4.1',
+  ]
+  /** 域外版本：未适配的 0.1.x、各线首个已适配版本之前的预发布版、下一条 DSH 线 */
+  const UNSUPPORTED_VERSIONS = [
+    '0.1.5',
+    '0.2.0-rc.1',
+    '0.3.0-alpha.1',
+    '0.4.0-alpha.3',
+    '0.4.0-rc.0',
+    '0.5.0-rc.1',
+    '0.5.0',
+  ]
 
-  it('七个 DSH peer 均声明双版本范围，且无 engines.dsh 收窄', () => {
+  it('七个 DSH peer 均声明三线并集范围，且无 engines.dsh 收窄', () => {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       peerDependencies: Record<string, string>
       engines?: Record<string, unknown>
     }
-    for (const name of PEERS) expect(pkg.peerDependencies[name]).toBe(DUAL_RANGE)
+    for (const name of PEERS) expect(pkg.peerDependencies[name]).toBe(SUPPORTED_RANGE)
     expect(pkg.engines && 'dsh' in pkg.engines).toBe(false)
   })
 
-  it.each([...PEERS])('%s 的范围覆盖 0.2/0.3 目标版本且不误纳 0.3 alpha、0.4 rc', (name) => {
+  it.each([...PEERS])('%s 的范围覆盖 0.2/0.3/0.4 目标版本且不误纳域外版本', (name) => {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       peerDependencies: Record<string, string>
     }
     const range = pkg.peerDependencies[name]
-    for (const version of ['0.2.0-rc.2', '0.2.1-rc.1', '0.3.0-rc.1']) {
+    for (const version of SUPPORTED_VERSIONS) {
       expect(satisfies(version, range, { includePrerelease: true })).toBe(true)
     }
-    for (const version of ['0.3.0-alpha.1', '0.4.0-rc.1']) {
+    for (const version of UNSUPPORTED_VERSIONS) {
       expect(satisfies(version, range, { includePrerelease: true })).toBe(false)
+    }
+  })
+
+  it('cordis 与 schemastery 的声明范围覆盖 0.4 运行时的实际版本', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      peerDependencies: Record<string, string>
+      dependencies: Record<string, string>
+    }
+    // 0.4.0-rc.1 运行时：cordis 4.3.0、schemastery 3.21.0（0.2/0.3 分别为 4.0.4/3.18.x 与 4.2.0/3.20.0）
+    for (const version of ['4.0.4', '4.2.0', '4.3.0']) {
+      expect(satisfies(version, pkg.peerDependencies['@deepseek-ai/cordis'])).toBe(true)
+    }
+    for (const version of ['3.18.4', '3.20.0', '3.21.0']) {
+      expect(satisfies(version, pkg.dependencies['@deepseek-ai/schemastery'], { includePrerelease: true })).toBe(true)
     }
   })
 

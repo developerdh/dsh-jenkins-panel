@@ -30,6 +30,7 @@ import {
   credentialRefOf,
   fetchSettings,
   isCredConfigured,
+  restartPlugin,
   testConnection,
   unwrapRemote,
   updateSettings,
@@ -527,6 +528,7 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
   const [formOpen, setFormOpen] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [restarting, setRestarting] = useState(false)
   const [opMessage, setOpMessage] = useState<string | null>(null)
   const [form, setForm] = useState({ name: '', url: '', username: '', timeout: '30000', token: '', clearToken: false })
   const [formError, setFormError] = useState<string | null>(null)
@@ -641,6 +643,39 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
     setToolsDraft(toolsSaved)
     setDraftError(null)
     setDraftMessage(null)
+  }
+
+  /** 手动重启插件：先触发后端 fiber.restart，再短轮询确认路由就绪后刷新状态 */
+  const handleRestartPlugin = async () => {
+    setRestarting(true)
+    setDraftError(null)
+    setDraftMessage('正在重启插件…')
+    try {
+      await restartPlugin()
+      let ready = false
+      for (let i = 0; i < 12; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 250))
+        try {
+          await fetchSettings()
+          ready = true
+          break
+        } catch {
+          /* 重启期间路由短暂不可用，继续等待就绪 */
+        }
+      }
+      if (ready) {
+        if (!configForm) await load()
+        onChanged?.()
+        setDraftMessage('插件已重启，配置已生效')
+      } else {
+        setDraftMessage('已发送重启请求，请稍后刷新确认')
+      }
+    } catch (err) {
+      setDraftError(err instanceof Error ? err.message : String(err))
+      setDraftMessage(null)
+    } finally {
+      setRestarting(false)
+    }
   }
 
   const openForm = (name: string | null) => {
@@ -869,26 +904,33 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
     </div>
   )
 
-  /** 共享动作行：高级配置与 AI 工具共用一次写入，只渲染一组保存/放弃 */
+  /** 共享动作行：高级配置与 AI 工具共用一次写入，只渲染一组重启/放弃/保存（报错与提示均在按钮左侧） */
   const renderDraftActions = () => (
-    <>
-      {draftError && <div className="jenkins_formErr" role="alert">{draftError}</div>}
-      <div className="jenkins_formOps jenkins_foldOps">
-        {draftMessage && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>{draftMessage}</span>}
-        {!writable && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>当前环境不可写配置</span>}
-        <button
-          type="button"
-          className="jenkins_pillBtn jenkins_pillBtnPrimary"
-          onClick={saveDraft}
-          disabled={busy || !writable || !draftDirty}
-        >
-          {busy ? '保存中…' : '保存'}
-        </button>
-        <button type="button" className="jenkins_pillBtn" onClick={resetDraft} disabled={busy || !draftDirty}>
-          放弃修改
-        </button>
-      </div>
-    </>
+    <div className="jenkins_formOps jenkins_foldOps">
+      {draftError && <span className="jenkins_formErr" role="alert" style={{ marginTop: 0 }}>{draftError}</span>}
+      {draftMessage && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>{draftMessage}</span>}
+      {!writable && <span className="jenkins_opMessage" style={{ marginTop: 0 }}>当前环境不可写配置</span>}
+      <button
+        type="button"
+        className="jenkins_pillBtn"
+        onClick={handleRestartPlugin}
+        disabled={busy || restarting || draftDirty}
+        title={draftDirty ? '请先保存修改后再重启插件' : '手动重启插件以使已保存的 AI 工具开关生效'}
+      >
+        {restarting ? '重启中…' : '重启插件'}
+      </button>
+      <button type="button" className="jenkins_pillBtn" onClick={resetDraft} disabled={busy || restarting || !draftDirty}>
+        放弃修改
+      </button>
+      <button
+        type="button"
+        className="jenkins_pillBtn jenkins_pillBtnPrimary"
+        onClick={saveDraft}
+        disabled={busy || restarting || !writable || !draftDirty}
+      >
+        {busy ? '保存中…' : '保存'}
+      </button>
+    </div>
   )
 
   /** 高级配置区块（数值项两列栅格；动作行按展开位置统一渲染一次） */

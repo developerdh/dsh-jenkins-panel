@@ -5,6 +5,9 @@
  * （GuideBody: `shortcuts.find(s => s.id === entry.commandId)`），所以一条命令同时
  * 驱动「按键打开面板」与「卡片显示键帽」；用户在设置里改键后两者一起变。
  *
+ * 按键语义是开关：面板正在显示时再按一次收起右侧栏列，列已收起时再按一次重新展开；
+ * 两条分支都只切换列的展开状态、不关闭页签，面板正文保持挂载（见 `panelToggleFor`）。
+ *
  * 默认键位（依据宿主 0.2.2-rc.5 的 profile 表与注册校验）：
  * - 桌面三平台用单修饰键 `primary+J`，与官方三张卡（Ctrl+P / Ctrl+T / Ctrl+`）观感一致；
  *   Electron 宿主不抢占该组合。
@@ -99,14 +102,86 @@ export function panelOpenFor(
 }
 
 /**
- * 命令 resolve：存在 0.3.0 主面板布局服务时直接切到 Jenkins 主面板；旧版宿主仍按右侧栏
- * 页签路径（target → openTabFromTarget）打开。
+ * 面板相对右侧栏的状态：
+ * - `showing`：列已展开，且屏幕会话当前面板的激活页签是本面板；
+ * - `hidden`：列已收起，但激活页签仍是本面板；
+ * - `inactive`：激活页签不是本面板（含没有激活页签）。
+ */
+export type PanelPresence = 'showing' | 'hidden' | 'inactive'
+
+/**
+ * 状态判定（纯函数，供单测）。只看宿主右侧栏的两个官方状态，不在插件侧另存开合：
+ * 用户经宿主收起列、切换或关闭页签、拖拽分栏都会改变它们，插件自存的状态必然漂移。
+ * @param expanded `sidebarRight.isExpanded()` 的返回值。
+ * @param activeKind `sidebarRight.active()?.kind`。
+ * @param kind 目标页签类型。
+ */
+export function panelPresenceFor(
+  expanded: boolean | undefined,
+  activeKind: string | undefined,
+  kind: string,
+): PanelPresence {
+  if (activeKind !== kind) return 'inactive'
+  return expanded === true ? 'showing' : 'hidden'
+}
+
+/** 读取当前状态；服务未装配或读取抛错按 `inactive` 处理（不拦截按键，走打开路径） */
+function panelPresenceOf(
+  sidebar: ClientContext['sidebarRight'] | undefined,
+  kind: string,
+): PanelPresence {
+  try {
+    return panelPresenceFor(sidebar?.isExpanded() === true, sidebar?.active()?.kind, kind)
+  } catch {
+    return 'inactive'
+  }
+}
+
+/**
+ * 快捷键的开关判定（纯函数，供单测）：本面板已是当前面板的激活页签时接管本次按键，
+ * 由 run 切换列的展开状态（显示中 → 收起，已收起 → 展开）；否则返回 undefined，走打开路径。
+ *
+ * 只切换展开状态、不关闭页签：`close(tabId)` 会销毁页签与正文，再打开即重新加载；宿主 dockkit
+ * 只要页签仍是所在面板的选中页签就保持正文挂载，与列是否展开无关，因此收起只是隐藏，
+ * 视图、详情栈、已加载日志与跟随游标全部保留。重新展开也不绕主面板启动器，避免多切一次主面板。
+ * 这与宿主自身对停靠页签的隐藏语义一致（0.4 的 `hide(tabId)` 在列展开时即 `toggleExpanded()`）。
+ * @param sidebar 右侧栏服务；缺席时不接管。
+ * @param kind 目标页签类型。
+ */
+export function panelToggleFor(
+  sidebar: ClientContext['sidebarRight'] | undefined,
+  kind: string,
+): ShortcutResolutionLike | undefined {
+  const presence = panelPresenceOf(sidebar, kind)
+  if (presence === 'inactive') return undefined
+  return {
+    status: 'handled',
+    run: () => {
+      // resolve 与 run 之间状态可能已被宿主其它入口改变（用户刚点了收起/展开按钮、切了页签）：
+      // 与判定时不一致就不再切换，避免把刚收起的列反向展开
+      if (panelPresenceOf(sidebar, kind) !== presence) return
+      try {
+        sidebar?.toggleExpanded()
+      } catch {
+        // 列未挂载 → 静默；下一次按键重新判定
+      }
+    },
+  }
+}
+
+/**
+ * 命令 resolve：面板已是激活页签时切换列的展开状态（见 `panelToggleFor`）；否则打开——
+ * 存在 0.3.0 主面板布局服务时直接切到 Jenkins 主面板，旧版宿主仍按右侧栏页签路径
+ * （target → openTabFromTarget）打开。
  */
 export function panelOpenForContext(
   ctx: ClientContext,
   kind: string,
   element: Element | null,
 ): ShortcutResolutionLike {
+  const sidebar = sidebarRightOf(ctx)
+  const toggle = panelToggleFor(sidebar, kind)
+  if (toggle) return toggle
   const layout = layoutOf(ctx)
   if (layout) {
     return {
@@ -120,7 +195,7 @@ export function panelOpenForContext(
       },
     }
   }
-  return panelOpenFor(sidebarRightOf(ctx), kind, element)
+  return panelOpenFor(sidebar, kind, element)
 }
 
 /**
@@ -131,7 +206,7 @@ export function panelOpenForContext(
 export function panelShortcutCommand(ctx: ClientContext, kind: string): ShortcutCommandLike {
   return {
     id: JENKINS_PANEL_COMMAND,
-    label: () => '打开 Jenkins 面板',
+    label: () => '打开或收起 Jenkins 面板',
     aliases: ['jenkins', 'jenkins panel'],
     defaults: SHORTCUT_DEFAULTS,
     regions: REGIONS,

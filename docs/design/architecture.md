@@ -181,7 +181,7 @@ dsh-jenkins-panel/
 | `registerPanel` | `sidebarRightTabs.register` + `sidebar.right.pane.tab`（keyed，key=插件 id） | 右侧栏页签类型与正文；类型注册带开始页入口条目 `guide`（order 40） |
 | `registerPanelEntry` | `main`（keyed，key=`dsh-jenkins-panel`）+ `sidebar.panellist`（id 同上，order 50） | 左侧栏全局面板列表入口（复用 Jenkins 官方图标，与面板头部同源）；入口对应的 `main` 页面是启动器：挂载后立即 `layout.selectPanel(null)` 回到会话并打开右侧栏 Jenkins 页签；两槽就绪才注册入口，旧版宿主无槽位时降级为无入口 |
 | `trackCurrentSession` | `ctx.sidebarRight.mounted` | 持续记忆最近一次有效屏幕会话，供主面板激活时（mounted 为空）回退会话 id |
-| `registerPanelShortcut` | `ctx.shortcuts.register`（命令 `jenkins.panel`） | 面板快捷键：布局服务可用时选择 `main` 主面板，否则打开右侧栏页签；键帽由开始页从快捷键目录解析 |
+| `registerPanelShortcut` | `ctx.shortcuts.register`（命令 `jenkins.panel`） | 面板快捷键（开关）：Jenkins 页签为激活页签时切换右侧栏列的展开状态；否则布局服务可用时选择 `main` 主面板，旧版宿主打开右侧栏页签；键帽由开始页从快捷键目录解析 |
 | `registerSettingsCard` | `settings.section` | 设置页「Jenkins」分区 |
 | `registerPluginPageConfig` | `plugins.bundle.config` / `plugins.row.config`（keyed） | 插件页直接查看/配置 |
 
@@ -200,13 +200,15 @@ client 侧服务守卫：`slots`、`sessions`、`uiConversation`、`sidebarRight
 - 开合与几何全部由宿主列承担：右侧栏打开 `openTab(kind)`、收起 `toggleExpanded()`、
   状态 `isExpanded()`；插件不自绘面板容器、不干预宿主布局。
 - 可见性：右侧栏读槽位注入的 `useTabInfo().tab.visible`（列展开且本页签激活），作为面板内轮询门控
-  （总览刷新、日志跟随）。
+  （总览刷新、日志跟随）；列收起不卸载页签正文，视图与已加载内容保留。
 - 会话：`ctx.sidebarRight.mounted` 是「屏幕上会话」的官方出口，面板经单一 hook 跟随；
   主面板激活时宿主将 `mounted` 置空，hook 回退到根级 effect 记忆的最近一次有效会话 id；
   会话切换后总览按会话重取。
 - 开始页入口：页签类型注册里的 `guide` 纯数据（order 40，紧跟官方三张卡），点击按
   `replaceTab` 打开本页签；快捷键命令 `jenkins.panel` 默认桌面 `primary+J`、Web Windows
   `primary+alt+J`，Web macOS/Linux 留空由用户在快捷键设置中绑定。
+- 快捷键是开关：判定只读宿主 `isExpanded()` 与 `active()?.kind`——Jenkins 页签为激活页签时
+  `toggleExpanded()`（展开则收起、收起则展开），否则走打开路径；不经 `close(tabId)`，页签正文不销毁。
 - 宿主未提供对应服务时降级为 no-op，不抛错。
 
 ### 3.3 视图结构
