@@ -26,7 +26,7 @@ dsh plugin --profile <name> add dsh-jenkins-panel@<version>
 ```
 
 `<version>` 取 [npm](https://www.npmjs.com/package/dsh-jenkins-panel) 或
-[Releases](https://github.com/developerdh/dsh-jenkins-panel/releases) 上的版本号（例如 `0.2.3`）；
+[Releases](https://github.com/developerdh/dsh-jenkins-panel/releases) 上的版本号（例如 `0.2.4`）；
 正式版发布在 npm 的 `latest` dist-tag 上，`-rc.N` 预发布版发布在 `prerelease` dist-tag 上。
 
 也可以直接从 GitHub 安装（仓库内 `prepare` 脚本会在安装时自动构建）：
@@ -88,6 +88,7 @@ Issue 与 PR 都欢迎：缺陷请用 [Bug 模板](https://github.com/developerd
 
 | 插件版本 | dsh 版本 | 说明 |
 |---|---|---|
+| 0.2.4 | `^0.2.0-rc.2` 或 `^0.3.0-rc.1` 或 `^0.4.0-rc.1` | 正式版；新增 dsh 0.4.x 支持、AI 工具开关与面板快捷键开关、构建参数默认收起 |
 | 0.2.3 | `^0.2.0-rc.2` 或 `^0.3.0-rc.1` | 正式版；触发/重试/取消等待执行确认并返回构建号；入口迁至左侧栏全局面板列表 |
 | 0.2.2（rc） | `^0.2.0-rc.2` 或 `^0.3.0-rc.1` | 同时支持 dsh 0.2.0 与 0.3.0；插件管理页显示 Jenkins 图标 |
 | 0.2.1（rc） | `^0.2.0-rc.2` | 配置页两折叠块、面板内设置入口 |
