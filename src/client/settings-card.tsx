@@ -386,6 +386,19 @@ export function isToolsDirty(draft: ToolSwitches, saved: ToolSwitches): boolean 
   return OPTIONAL_TOOL_OPTIONS.some(({ key }) => draft[key] !== saved[key])
 }
 
+/** 两个折叠块各自的「未保存」徽标：共用保存动作，但脏标记互不影响 */
+export function draftBadgesOf(
+  advancedDraft: AdvancedDraft,
+  advancedSaved: AdvancedValues,
+  toolsDraft: ToolSwitches,
+  toolsSaved: ToolSwitches,
+): { advanced: boolean; tools: boolean } {
+  return {
+    advanced: isAdvancedDirty(advancedDraft, advancedSaved),
+    tools: isToolsDirty(toolsDraft, toolsSaved),
+  }
+}
+
 /** 保存回执：configEditor 缺席时如实说明需手动重载（该路径写 settings.json 不触发 reconcile） */
 export function saveReceiptOf(requiresManualReload?: boolean): string {
   return requiresManualReload ? '已保存，需手动重载插件后生效' : '已保存，插件重载后生效'
@@ -609,7 +622,8 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
     onChanged?.()
   }
 
-  const draftDirty = isAdvancedDirty(advancedDraft, advancedSaved) || isToolsDirty(toolsDraft, toolsSaved)
+  const draftBadges = draftBadgesOf(advancedDraft, advancedSaved, toolsDraft, toolsSaved)
+  const draftDirty = draftBadges.advanced || draftBadges.tools
 
   /** 高级配置 + AI 工具共用一次校验、一次写入（原生通路一次 mutate = 一次插件重载） */
   const saveDraft = async () => {
@@ -653,10 +667,11 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
     try {
       await restartPlugin()
       let ready = false
+      let fresh: JenkinsSettings | undefined
       for (let i = 0; i < 12; i += 1) {
         await new Promise((resolve) => setTimeout(resolve, 250))
         try {
-          await fetchSettings()
+          fresh = await fetchSettings()
           ready = true
           break
         } catch {
@@ -664,7 +679,13 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
         }
       }
       if (ready) {
-        if (!configForm) await load()
+        if (configForm && fresh) {
+          // 原生 Config 通路的 useEffect 不随宿主快照变化重跑：重启后主动回写生效值
+          const section = fresh as unknown as Record<string, unknown>
+          applyDraft(advancedOfSection(section), toolsOfSection(section))
+        } else {
+          await load()
+        }
         onChanged?.()
         setDraftMessage('插件已重启，配置已生效')
       } else {
@@ -1108,7 +1129,7 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
               <span className="jenkins_twist" aria-hidden="true">{advancedOpen ? '▾' : '▸'}</span>
               <span className="jenkins_foldName">高级配置</span>
               <span className="jenkins_foldMeta">{advancedSummary(advancedSaved)}</span>
-              {draftDirty && <span className="jenkins_badge jenkins_badgePending">未保存</span>}
+              {draftBadges.advanced && <span className="jenkins_badge jenkins_badgePending">未保存</span>}
             </button>
           </div>
           {advancedOpen && <div className="jenkins_foldBody">{renderAdvanced(!actionsInTools)}</div>}
@@ -1128,7 +1149,7 @@ export function SettingsCard({ api, configForm, onChanged }: SettingsCardProps) 
               <span className="jenkins_twist" aria-hidden="true">{toolsOpen ? '▾' : '▸'}</span>
               <span className="jenkins_foldName">AI 工具</span>
               <span className="jenkins_foldMeta">{block.toolsMeta}</span>
-              {draftDirty && <span className="jenkins_badge jenkins_badgePending">未保存</span>}
+              {draftBadges.tools && <span className="jenkins_badge jenkins_badgePending">未保存</span>}
             </button>
           </div>
           {toolsOpen && <div className="jenkins_foldBody">{renderTools(actionsInTools)}</div>}

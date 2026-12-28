@@ -4,8 +4,8 @@
  * 基线：docs/design/interface-and-data-model.md
  *   - §3 工具契约：24 个 jenkins_* 工具入参 schema / 返回结构逐条断言
  *     （23 个单连接工具 + jenkins_connection_list 连接枚举补充）；
- *   - §5 路由契约：20 个 POST method（含回流补的 build.log.stream/retry/cancel/delete
- *     与 session.cwd）+ GET /jenkins/api/file 媒体路由。
+ *   - §5 路由契约：21 个 POST method（含回流补的 build.log.stream/retry/cancel/delete
+ *     与 session.cwd、plugin.restart）+ GET /jenkins/api/file 媒体路由。
  *
  * 方式：mock Jenkins 响应（假客户端 / 假路由 bed），**不连真实环境**。
  * 红线：任何「多匹配自选」类行为（resolver resolveJob 多候选自动选第一个 /
@@ -399,7 +399,7 @@ describe('§3 红线：多候选自选行为必须 fail', () => {
 })
 
 /* ────────────────────────────────────────────────────────────────────
- * §5 路由契约对拍（20 POST method + GET /file）
+ * §5 路由契约对拍（21 POST method + GET /file）
  * ──────────────────────────────────────────────────────────────────── */
 
 /** 路由 bed（fake client + fake req/res；同 routes.test.ts 形态，独立复制供契约套件使用） */
@@ -489,6 +489,7 @@ function createRouteBed() {
     triggerRegistry: triggerRegistry as unknown as TriggerRegistry,
     listConnections,
     getSessionCwd: async () => '/ws',
+    restartPlugin: vi.fn(async () => {}),
   }
   registerJenkinsRoutes(ctx, deps)
   const route = (ctx.webServer.register as ReturnType<typeof vi.fn>).mock.calls[0][0] as WebRoute
@@ -501,7 +502,7 @@ async function invoke(route: WebRoute, method: string, url: string, body?: unkno
   return res
 }
 
-/** §5 路由表 20 个 POST method（含回流补行；接口文档 §5 表格 + session.cwd 行） */
+/** §5 路由表 21 个 POST method（含回流补行；接口文档 §5 表格 + session.cwd / plugin.restart 行） */
 const ROUTE_METHODS: Array<{ method: string; body: Record<string, unknown>; assert: (value: unknown) => void }> = [
   { method: 'triggered.list', body: { sessionId: 's1', status: ['ok'], limit: 10, offset: 0 }, assert: (v) => expect(v).toEqual({ records: [], total: 0, workspaceResolved: false }) },
   { method: 'triggered.delete', body: { sessionId: 's1', id: 'r1' }, assert: (v) => expect(v).toEqual({ deleted: 1 }) },
@@ -523,6 +524,7 @@ const ROUTE_METHODS: Array<{ method: string; body: Record<string, unknown>; asse
   { method: 'conn.list', body: {}, assert: (v) => expect(v).toEqual([{ name: 'prod', isDefault: true, hasToken: true }]) },
   { method: 'conn.test', body: {}, assert: (v) => expect(v).toMatchObject({ ok: true, message: expect.stringContaining('连接正常') }) },
   { method: 'session.cwd', body: { sessionId: 's1' }, assert: (v) => expect(v).toEqual({ cwd: '/ws' }) },
+  { method: 'plugin.restart', body: {}, assert: (v) => expect(v).toEqual({ ok: true, message: '插件正在重启' }) },
 ]
 
 describe('§5 路由契约对拍（20 POST + GET /file）', () => {
@@ -541,12 +543,12 @@ describe('§5 路由契约对拍（20 POST + GET /file）', () => {
     assert(payload.value)
   })
 
-  it('§5 方法集完整性：routes.ts 20 个 POST method 与文档表格 20 行一一对应', () => {
+  it('§5 方法集完整性：routes.ts 21 个 POST method 与文档表格 21 行一一对应', () => {
     const documented = ROUTE_METHODS.map((r) => r.method).sort()
     expect(documented).toEqual([
       'build.artifacts', 'build.cancel', 'build.delete', 'build.history', 'build.log',
       'build.log.stream', 'build.retry', 'build.status', 'conn.list', 'conn.test',
-      'folder.tree', 'job.info', 'job.params', 'jobs.search', 'queue.list',
+      'folder.tree', 'job.info', 'job.params', 'jobs.search', 'plugin.restart', 'queue.list',
       'session.cwd', 'triggered.delete', 'triggered.list', 'workspace.cleanup', 'workspace.info',
     ])
   })

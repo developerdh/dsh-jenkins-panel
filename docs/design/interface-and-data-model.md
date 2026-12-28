@@ -273,6 +273,7 @@ interface SettingsPayload {
 | `session.cwd` | `sessionId` 必填 | `{ cwd? }` |
 | `settings.get` | — | `SettingsPayload & { requiresManualReload?: boolean }`（`true` = 宿主 `configEditor` 缺席，工具开关需手动重载插件） |
 | `settings.update` | `defaultConnection`, `connections[]`, `analysis?`, `registry?`, `tools?` | `{ ok, message }`；连接、高级配置立即生效，工具开关经插件重载生效 |
+| `plugin.restart` | — | `{ ok, message }`；等待在途配置写入后重启本插件，使工具开关生效 |
 
 `GET /jenkins/api/file`：query `jobName`、`buildNumber`、`relativePath`、`connection?`。
 以 `Content-Disposition: attachment` 流式返回产物；`relativePath` 必须命中该构建的产物清单。

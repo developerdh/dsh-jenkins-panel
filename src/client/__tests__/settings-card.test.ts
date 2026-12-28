@@ -23,6 +23,7 @@ import {
   DEFAULT_TOOLS,
   isAdvancedDirty,
   isToolsDirty,
+  draftBadgesOf,
   OPTIONAL_TOOL_OPTIONS,
   sanitizeConnectionName,
   saveReceiptOf,
@@ -358,6 +359,13 @@ describe('toolsOfSection / toolsSummary / isToolsDirty（草稿与摘要）', ()
   it('脏检测只比较工具开关', () => {
     expect(isToolsDirty(DEFAULT_TOOLS, DEFAULT_TOOLS)).toBe(false)
     expect(isToolsDirty({ ...DEFAULT_TOOLS, build_delete: true }, DEFAULT_TOOLS)).toBe(true)
+  })
+
+  it('折叠块未保存徽标按各自草稿独立判定', () => {
+    const cleanAdvanced = toAdvancedDraft(DEFAULT_ADVANCED)
+    expect(draftBadgesOf(cleanAdvanced, DEFAULT_ADVANCED, DEFAULT_TOOLS, DEFAULT_TOOLS)).toEqual({ advanced: false, tools: false })
+    expect(draftBadgesOf(cleanAdvanced, DEFAULT_ADVANCED, { ...DEFAULT_TOOLS, build_delete: true }, DEFAULT_TOOLS)).toEqual({ advanced: false, tools: true })
+    expect(draftBadgesOf({ ...cleanAdvanced, tailLines: '120' }, DEFAULT_ADVANCED, DEFAULT_TOOLS, DEFAULT_TOOLS)).toEqual({ advanced: true, tools: false })
   })
 })
 
