@@ -440,6 +440,11 @@ export function updateSettings(settings: JenkinsSettings, opts: ApiCallOptions =
   return callApi<{ ok: boolean; message: string }>('settings.update', { ...settings }, opts)
 }
 
+/** plugin.restart：手动重启本插件（重载工具注册表与配置） */
+export function restartPlugin(opts: ApiCallOptions = {}): Promise<{ ok: boolean; message: string }> {
+  return callApi<{ ok: boolean; message: string }>('plugin.restart', {}, opts)
+}
+
 /** 凭据 ref 名派生（镜像 host connection.ts refOf，V4 方案 A）：`JENKINS_TOKEN_` + 大写化 + `-`→`_` */
 export function credentialRefOf(name: string): string {
   return `JENKINS_TOKEN_${name.toUpperCase().replace(/-/g, '_')}`

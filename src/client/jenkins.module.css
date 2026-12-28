@@ -52,6 +52,8 @@
 
   --dsh-hover: rgba(15, 23, 42, 0.05);          /* 行/tab 悬浮底 */
   --dsh-hover-strong: rgba(15, 23, 42, 0.09);   /* 按钮/图标悬浮底 */
+  --dsh-params-bar-bg: rgba(15, 23, 42, 0.025); /* 构建参数内嵌底栏浅凹背景 */
+  --dsh-params-bar-hover: rgba(15, 23, 42, 0.055);
   --dsh-scroll-thumb: rgba(15, 23, 42, 0.16);
   --dsh-scroll-thumb-hover: rgba(15, 23, 42, 0.28);
   --dsh-selection: rgba(65, 118, 230, 0.18);
@@ -110,6 +112,8 @@ body[data-ds-dark-theme] {
 
   --dsh-hover: rgba(255, 255, 255, 0.05);
   --dsh-hover-strong: rgba(255, 255, 255, 0.09);
+  --dsh-params-bar-bg: rgba(0, 0, 0, 0.2);
+  --dsh-params-bar-hover: rgba(255, 255, 255, 0.04);
   --dsh-scroll-thumb: rgba(255, 255, 255, 0.14);
   --dsh-scroll-thumb-hover: rgba(255, 255, 255, 0.24);
   --dsh-selection: rgba(103, 158, 254, 0.25);
@@ -788,18 +792,197 @@ body[data-ds-dark-theme] {
   margin-left: 0; /* 点号已带间距，去掉 connTag 全局 margin-left */
 }
 
-/* 构建参数（用户优化：任务触发的参数信息，每行一个） */
-.jenkins_params {
-  margin-top: 10px;
-  padding-top: 10px;
+/* 构建参数内嵌底栏（方案二）：收起时紧贴头卡片底边展示前 2 个关键参数标签与 +N 计数，
+   点击预览条或标题行空白处展开；展开后原位显示完整参数表与清晰的「收起」按钮。 */
+.jenkins_detailHead[data-params-toggle],
+.jenkins_detailHead:has(.jenkins_detailTop) {
+  padding: 8px 14px;
+}
+
+.jenkins_detailTop[data-params-toggle] {
+  cursor: pointer;
+}
+
+.jenkins_detailTop .jenkins_pillBtn {
+  padding: 3px 10px;
+}
+
+.jenkins_paramsBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: calc(100% + 28px);
+  margin: 8px -14px -8px;
+  padding: 6px 14px;
+  border: 0;
   border-top: 1px solid var(--dsh-border);
+  border-radius: 0 0 calc(var(--dsh-radius-l) - 1px) calc(var(--dsh-radius-l) - 1px);
+  background: var(--dsh-params-bar-bg);
+  color: var(--dsh-text-2);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.jenkins_paramsBar:hover,
+.jenkins_detailTop[data-params-toggle]:hover ~ .jenkins_paramsBar {
+  background: var(--dsh-params-bar-hover);
+}
+
+.jenkins_paramsBar:hover .jenkins_paramsAction,
+.jenkins_detailTop[data-params-toggle]:hover ~ .jenkins_paramsBar .jenkins_paramsAction {
+  color: var(--dsh-text);
+}
+
+.jenkins_paramsBar:hover .jenkins_paramChipVal {
+  color: var(--dsh-text);
+}
+
+[data-dsh-jenkins-panel] .jenkins_paramsBar:focus-visible {
+  outline: 2px solid var(--dsh-accent);
+  outline-offset: -2px;
+}
+
+.jenkins_paramsPreview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.jenkins_paramChip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  min-width: 0;
+  max-width: 240px;
+  padding: 1px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--dsh-border);
+  background: var(--dsh-bg-elev);
+  font-family: var(--dsh-font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.jenkins_paramChipKey {
+  color: var(--dsh-text-3);
+  flex-shrink: 0;
+}
+
+.jenkins_paramChipVal {
+  color: var(--dsh-text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color 0.12s ease;
+}
+
+.jenkins_paramMore {
+  font-family: var(--dsh-font-mono);
+  font-size: 11px;
+  color: var(--dsh-text-3);
+  flex-shrink: 0;
+  padding: 0 2px;
+}
+
+.jenkins_paramsAction {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--dsh-text-3);
+  transition: color 0.12s ease;
+}
+
+/* 构建参数展开态：沿用底栏同源浅凹底色，视觉上如同底栏向下平滑打开 */
+.jenkins_params {
+  margin: 8px -14px -8px;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--dsh-border);
+  border-radius: 0 0 calc(var(--dsh-radius-l) - 1px) calc(var(--dsh-radius-l) - 1px);
+  background: var(--dsh-params-bar-bg);
+  animation: jenkins_paramsReveal 0.14s ease-out;
+}
+
+@keyframes jenkins_paramsReveal {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jenkins_params {
+    animation: none;
+  }
+}
+
+.jenkins_paramsHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
 }
 
 .jenkins_paramsTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 11px;
   color: var(--dsh-text-3);
-  margin-bottom: 6px;
   letter-spacing: 0.02em;
+}
+
+.jenkins_paramsCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--dsh-hover);
+  color: var(--dsh-text-2);
+  font-family: var(--dsh-font-mono);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.jenkins_paramsCollapse {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  margin-right: -7px;
+  border: 0;
+  border-radius: var(--dsh-radius-s);
+  background: transparent;
+  color: var(--dsh-text-3);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.jenkins_paramsCollapse:hover {
+  background: var(--dsh-hover);
+  color: var(--dsh-text);
+}
+
+[data-dsh-jenkins-panel] .jenkins_paramsCollapse:focus-visible {
+  outline: 2px solid var(--dsh-accent);
+  outline-offset: 1px;
 }
 
 /* 参数明细：相对「构建参数」标题缩进；`key:` 整体作为一列（冒号紧贴 key，间距恒定），
@@ -938,11 +1121,75 @@ body[data-ds-dark-theme] {
   flex-wrap: wrap;
 }
 
-/* 日志子视图工具条：按钮组居右（用户 V10 反馈），且位于日志框**下方**（上方留距） */
-.jenkins_logView > .jenkins_toolbar {
-  justify-content: flex-end;
-  margin-top: 10px;
-  margin-bottom: 0;
+/* 日志底部栏：左侧说明 + 右侧图标按钮工具条同排展示 */
+.jenkins_logFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+.jenkins_logFooter .jenkins_note {
+  margin-top: 0;
+  min-width: 0;
+}
+
+.jenkins_logFooter .jenkins_toolbar {
+  margin: 0;
+  margin-left: auto;
+  gap: 5px;
+  flex-wrap: nowrap;
+}
+
+.jenkins_logIconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--dsh-border);
+  border-radius: var(--dsh-radius-s);
+  background: var(--dsh-bg-elev);
+  color: var(--dsh-text-2);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease, opacity 0.12s ease;
+}
+
+.jenkins_logIconBtn:hover:not(:disabled) {
+  border-color: var(--dsh-border-strong);
+  background: var(--dsh-bg-elev2);
+  color: var(--dsh-text);
+}
+
+.jenkins_logIconBtn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.jenkins_logIconBtnOn {
+  border-color: var(--dsh-accent-border);
+  background: var(--dsh-accent-soft);
+  color: var(--dsh-accent);
+}
+
+.jenkins_logIconBtnOn:hover:not(:disabled) {
+  border-color: var(--dsh-accent);
+  background: var(--dsh-accent-soft2);
+  color: var(--dsh-accent);
+}
+
+.jenkins_logIconBtnOk {
+  border-color: rgba(63, 185, 107, 0.45);
+  background: rgba(63, 185, 107, 0.12);
+  color: var(--dsh-st-ok);
+}
+
+[data-dsh-jenkins-panel] .jenkins_logIconBtn:focus-visible {
+  outline: 2px solid var(--dsh-accent);
+  outline-offset: 1px;
 }
 
 /* 日志框包裹层：承载右下角悬浮按钮的定位 */
@@ -957,7 +1204,7 @@ body[data-ds-dark-theme] {
   background: var(--dsh-bg-inset);
   border: 1px solid var(--dsh-border);
   border-radius: var(--dsh-radius-l);
-  padding: 10px 12px;
+  padding: 8px 8px 8px 6px;
   font-family: var(--dsh-font-mono);
   font-size: 12px;
   line-height: 1.55;
@@ -976,12 +1223,12 @@ body[data-ds-dark-theme] {
 /* 日志滚动悬浮按钮组：右下角垂直堆叠，半透明避免遮挡日志 */
 .jenkins_scrollBtns {
   position: absolute;
-  right: 20px;
-  bottom: 14px;
+  right: 12px;
+  bottom: 10px;
   z-index: 1;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 /* 单个圆形悬浮按钮：↑ 回到顶部、↓ 回到底部 */
@@ -989,14 +1236,14 @@ body[data-ds-dark-theme] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 1px solid var(--dsh-border-strong);
   border-radius: 50%;
   background: var(--dsh-bg-elev2);
   color: var(--dsh-text-2);
-  font-size: 15px;
+  font-size: 13px;
   line-height: 1;
   cursor: pointer;
   opacity: 0.65;
@@ -1011,7 +1258,7 @@ body[data-ds-dark-theme] {
 }
 
 .jenkins_log::-webkit-scrollbar {
-  width: 8px;
+  width: 6px;
 }
 
 .jenkins_log::-webkit-scrollbar-track {
@@ -1021,21 +1268,28 @@ body[data-ds-dark-theme] {
 .jenkins_log::-webkit-scrollbar-thumb {
   background: var(--dsh-scroll-thumb);
   border-radius: 6px;
-  border: 2px solid transparent;
+  border: 1px solid transparent;
   background-clip: padding-box;
 }
 
+/* 行号按当前视图最大位数动态定宽（--jenkins-ln-w），消除左侧多余留白，
+   且长行折行后保持在正文列内对齐，不侵入行号列 */
 .jenkins_logLine {
+  display: grid;
+  grid-template-columns: var(--jenkins-ln-w, 3ch) minmax(0, 1fr);
+  column-gap: 8px;
   min-height: 1.4em;
 }
 
 .jenkins_logLn {
   color: var(--dsh-text-3);
   user-select: none;
-  display: inline-block;
-  min-width: 3.5em;
-  margin-right: 10px;
   text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.jenkins_logText {
+  min-width: 0;
 }
 
 .jenkins_logErr {
@@ -1056,13 +1310,6 @@ body[data-ds-dark-theme] {
   color: var(--dsh-text-3);
   margin-top: 8px;
   line-height: 1.6;
-}
-
-/* 日志视图提示行：文字上移 + 与日志框留 6px 间距；上移量与间距抵消 → 总高不变，
- * 日志框（flex:1）高度不被压缩（用户 V10 反馈） */
-.jenkins_logView > .jenkins_note {
-  margin-top: 2px;
-  margin-bottom: 6px;
 }
 
 /* 提示行内「点击查看完整日志」链接（打开 Jenkins console 页） */

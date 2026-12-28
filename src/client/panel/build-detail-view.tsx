@@ -21,7 +21,7 @@
  *
  * `opButtonsFor` / `formatDuration` / `formatTime` / `buildJobLink` / `goneNotice(Reason)` 为纯函数，可单测。
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 
 import {
   cancelBuild,
@@ -197,6 +197,36 @@ export function entryParams(entry: BuildDetailEntry): BuildParam[] {
 }
 
 /**
+ * 收起态预览条的参数挑选（纯函数，供单测）：
+ * 优先取前 `max` 个非空参数（跳过值为 '—' 或空串的占位项），不足时按原顺序补齐，
+ * 并返回未展示的剩余条数（用于 `+N` 徽标）。
+ */
+export function selectPreviewParams(
+  params: BuildParam[],
+  max = 2,
+): { items: BuildParam[]; remaining: number } {
+  if (params.length === 0 || max <= 0) return { items: [], remaining: params.length }
+  const nonEmpty: BuildParam[] = []
+  const empty: BuildParam[] = []
+  for (const p of params) {
+    if (p.value && p.value !== '—' && p.value.trim() !== '') nonEmpty.push(p)
+    else empty.push(p)
+  }
+  const items = [...nonEmpty, ...empty].slice(0, max)
+  return { items, remaining: Math.max(0, params.length - items.length) }
+}
+
+/**
+ * 标题行点击是否落在自带行为的控件上（任务链接 / 操作按钮 / 展开指示；纯函数，供单测）。
+ * 这些点击各走各的，不再触发整行的展开切换：否则点「重试」会顺带展开参数，
+ * 键盘触发展开指示时冒泡到行上还会再切一次（等于没切）。
+ */
+export function isSelfHandledClick(target: unknown): boolean {
+  const node = target as { closest?: (selectors: string) => unknown } | null
+  return typeof node?.closest === 'function' && node.closest('a, button') != null
+}
+
+/**
  * 从构建 URL 派生任务页 URL（用户优化：任务名为链接，点击新窗口打开对应任务界面）。
  * Jenkins 构建 URL 形如 `.../job/<folder>/job/<job>/<N>/`，去掉尾部构建号段即任务页。
  */
@@ -281,6 +311,8 @@ export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDel
   const [tab, setTab] = useState<BuildSubTab>('log')
   /** 已挂载过的子页签（首次访问才挂载；挂载后常驻，切回不重新请求） */
   const [visited, setVisited] = useState<Set<BuildSubTab>>(() => new Set<BuildSubTab>(['log']))
+  /** 构建参数区默认收起：整块（「构建参数」标题 + 参数行）挂在标题行下，点击标题行或行首指示切换 */
+  const [paramsOpen, setParamsOpen] = useState(false)
 
   const { building, queued, result } = deriveState(entry, info)
 
@@ -348,6 +380,20 @@ export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDel
   // 任务名链接：优先由构建 URL 派生任务页地址（打开新窗口，免登录按用户要求不处理）；
   // 构建已被清理时退回 job.info 探测到的任务页地址——任务还在就保住链接（用户要求）
   const jobHref = buildJobLink(info?.url) ?? goneJobUrl
+
+  /**
+   * 参数区折叠开关（默认收起）：收起时在卡片底部内嵌紧凑参数预览条，展开后在原位显示完整明细与「收起」按钮；
+   * 标题行空白处亦可点击切换（任务链接与操作按钮除外）。
+   */
+  const hasParams = paramList.length > 0
+  const previewParams = selectPreviewParams(paramList)
+  const toggleParams = () => setParamsOpen((open) => !open)
+  const onTitleRowClick = (event: MouseEvent<HTMLElement>) => {
+    if (isSelfHandledClick(event.target)) return
+    // 拖选标题行文字（复制任务路径/耗时）松开时也会触发 click：有选区不切换
+    if (typeof window !== 'undefined' && window.getSelection()?.isCollapsed === false) return
+    toggleParams()
+  }
 
   // 操作提示自动消失（与总览删除提示同款：用户反馈常驻提示不必要）：3s 后清除；
   // timer ref 防竞态（连续操作时旧 timer 不得清掉新消息），卸载时清理。
@@ -458,8 +504,12 @@ export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDel
           />
         </div>
       </div>
-      <div className="jenkins_detailHead">
-        <div className="jenkins_detailTop">
+      <div className="jenkins_detailHead" data-params-toggle={hasParams || undefined}>
+        <div
+          className="jenkins_detailTop"
+          data-params-toggle={hasParams || undefined}
+          onClick={hasParams ? onTitleRowClick : undefined}
+        >
           <div className="jenkins_detailSub">
             {jobHref ? (
               <a className="jenkins_jobLink" href={jobHref} target="_blank" rel="noopener noreferrer" title="在 Jenkins 新窗口中打开该任务">
@@ -489,9 +539,60 @@ export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDel
             )}
           </div>
         </div>
-        {paramList.length > 0 && (
+        {/* 记录失效的说明只在子视图错误位展示（用户要求：参数区不再重复一条） */}
+        {loadError && !gone && <div className="jenkins_tnodeError">{loadError}</div>}
+        {opMessage && <div className="jenkins_opMessage">{opMessage}</div>}
+        {/* 卡片底部内嵌参数区：收起态为紧凑预览条（展示前 2 个非空关键参数 + 剩余计数），
+            展开态在原位展示完整对齐的 key : value 明细与明确的收起入口 */}
+        {hasParams && !paramsOpen && (
+          <button
+            type="button"
+            className="jenkins_paramsBar"
+            aria-expanded={false}
+            aria-label="展开构建参数"
+            title="展开构建参数"
+            onClick={toggleParams}
+          >
+            <span className="jenkins_paramsPreview">
+              {previewParams.items.map((p) => (
+                <span className="jenkins_paramChip" key={p.name} title={`${p.name}: ${p.value}`}>
+                  <span className="jenkins_paramChipKey">{p.name}:</span>
+                  <span className="jenkins_paramChipVal">{p.value}</span>
+                </span>
+              ))}
+              {previewParams.remaining > 0 && (
+                <span className="jenkins_paramMore">+{previewParams.remaining}</span>
+              )}
+            </span>
+            <span className="jenkins_paramsAction">
+              <span>展开</span>
+              <svg width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
+                <path d="M1 1.25l4 3.5 4-3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </span>
+          </button>
+        )}
+        {hasParams && paramsOpen && (
           <div className="jenkins_params">
-            <div className="jenkins_paramsTitle">构建参数</div>
+            <div className="jenkins_paramsHead">
+              <div className="jenkins_paramsTitle">
+                <span>构建参数</span>
+                <span className="jenkins_paramsCount">{paramList.length}</span>
+              </div>
+              <button
+                type="button"
+                className="jenkins_paramsCollapse"
+                aria-expanded={true}
+                aria-label="收起构建参数"
+                title="收起构建参数"
+                onClick={toggleParams}
+              >
+                <span>收起</span>
+                <svg width="10" height="6" viewBox="0 0 10 6" fill="none" aria-hidden="true">
+                  <path d="M1 4.75l4-3.5 4 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </button>
+            </div>
             {paramList.map((p) => (
               <div className="jenkins_paramRow" key={p.name}>
                 <span className="jenkins_paramKey">
@@ -503,9 +604,6 @@ export function BuildDetailView({ entry, sessionId, visible, onBack, onRecordDel
             ))}
           </div>
         )}
-        {/* 记录失效的说明只在子视图错误位展示（用户要求：参数区不再重复一条） */}
-        {loadError && !gone && <div className="jenkins_tnodeError">{loadError}</div>}
-        {opMessage && <div className="jenkins_opMessage">{opMessage}</div>}
       </div>
 
       <div className="jenkins_subTabs">

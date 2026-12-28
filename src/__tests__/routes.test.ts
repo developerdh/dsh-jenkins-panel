@@ -674,4 +674,20 @@ describe('settings.get / settings.update / conn.test inline', () => {
     expect(res.payload).toMatchObject({ ok: true })
     expect(bed.getClient).toHaveBeenCalledWith('prod')
   })
+
+  it('plugin.restart invokes injected restartPlugin callback', async () => {
+    const bed = createBed()
+    const restartPlugin = vi.fn()
+    bed.deps.restartPlugin = restartPlugin
+    const res = await invoke(bed.route, 'POST', '/jenkins/api/plugin.restart', {})
+    expect(res.payload).toMatchObject({ ok: true, value: { ok: true, message: '插件正在重启' } })
+    expect(restartPlugin).toHaveBeenCalledTimes(1)
+  })
+
+  it('plugin.restart returns error when restartPlugin is not wired', async () => {
+    const bed = createBed()
+    const res = await invoke(bed.route, 'POST', '/jenkins/api/plugin.restart', {})
+    expect(res.payload).toMatchObject({ ok: false })
+    expect((res.payload as { error?: string }).error).toContain('plugin.restart 未接线')
+  })
 })

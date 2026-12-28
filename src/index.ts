@@ -337,5 +337,13 @@ export async function apply(ctx: Context, config: ConfigShape): Promise<void> {
         }
       },
     },
+    restartPlugin: () => {
+      // 延迟到当前 HTTP 响应刷出后再触发 fiber.restart()，避免卸载本路由时中断响应
+      setTimeout(() => {
+        void ctx.fiber.restart().catch((err) => {
+          console.error(`[dsh-jenkins-panel] 手动重启插件失败：${messageOf(err)}`)
+        })
+      }, 50)
+    },
   })
 }
